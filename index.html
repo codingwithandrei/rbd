@@ -4,11 +4,13 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>RBD App - Master Roll</title>
-    <link rel="stylesheet" href="styles.css">
+    <script src="theme.js?v=20261130"></script>
+    <link rel="stylesheet" href="styles.css?v=20261130">
 </head>
 <body>
     <div class="container">
         <header class="header">
+            <button type="button" id="themeToggle" class="theme-toggle" onclick="toggleTheme()"></button>
             <div>
                 <img src="rbd-logo.png.png" alt="RBD Logo">
                 <h1 class="logo">RBD Master Roll</h1>
@@ -75,9 +77,19 @@
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
     <script src="firebase-config.js"></script>
     <script src="auth.js"></script>
-    <script src="database.js?v=20261119"></script>
+    <script src="database.js?v=20261125"></script>
     <script src="app.js"></script>
     <script>
+        // Dark mode toggle: the choice is saved on this device and used on every page
+        function showThemeToggle() {
+            document.getElementById('themeToggle').textContent = RBDTheme.current() === 'dark' ? '☀️ Light mode' : '🌙 Dark mode';
+        }
+        function toggleTheme() {
+            RBDTheme.toggle();
+            showThemeToggle();
+        }
+        showThemeToggle();
+
         // Handle sign out function (global)
         window.handleSignOut = async function() {
             try {
@@ -118,7 +130,7 @@
                     userInfoDiv.innerHTML = `
                         <p style="color: var(--gray-600); font-size: 0.9rem;">
                             Signed in as: <strong>${userInfo.email}</strong> (${userInfo.role})
-                            <button onclick="handleSignOut()" style="margin-left: 15px; padding: 4px 12px; background: var(--gray-200); border: none; border-radius: 4px; cursor: pointer; font-size: 0.85rem;">Sign Out</button>
+                            <button onclick="handleSignOut()" style="margin-left: 15px; padding: 4px 12px; background: var(--gray-200); color: var(--gray-800); border: none; border-radius: 4px; cursor: pointer; font-size: 0.85rem;">Sign Out</button>
                         </p>
                     `;
                     header.appendChild(userInfoDiv);

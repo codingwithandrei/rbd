@@ -983,6 +983,172 @@ const DB = {
 
                 return { runId: runRef.id, runNumber: runNumber, remaining: remaining, offcutWidth: offcutWidth, offcutAction: offcutAction, offcutStockNumber: offcutStock, reviewToken: reviewToken };
             });
+        },
+
+        // Whether a saved run can still be redone: every roll from it is still at Slitting and its offcut hasn't been slit.
+        // Returns { ok, reason, offcut, review } so the screen can show the right fields before the operator types anything.
+        async redoCheck(run) {
+            const db = DB._getDB();
+            const rollDocs = await Promise.all((run.labelCodes || []).map(code => db.collection('childRolls').doc(code).get()));
+            if (rollDocs.some(doc => !doc.exists || doc.data().status !== 'AVAILABLE')) {
+                return { ok: false, reason: 'Rolls from this run have already left Slitting (sent to Printing or used on a job), so it can\'t be redone.' };
+            }
+            let offcut = null;
+            let review = null;
+            if (run.offcutAction === 'kept' && run.offcutLabelCode) {
+                offcut = await DB.masterRolls.getByQR(run.offcutLabelCode);
+                if (offcut && (offcut.runCount || 0) > 0) {
+                    return { ok: false, reason: `The offcut from this run (${offcut.labelNo || run.offcutLabelCode}) has already been slit, so this run can't be redone.` };
+                }
+                if (offcut && DB.isWaitingForReview(offcut)) {
+                    review = await DB.offcutReviews.getByMaster(run.offcutLabelCode);
+                }
+            }
+            return { ok: true, offcut: offcut, review: review };
+        },
+
+        // Redo the measured length and/or offcut width of a saved run (the "Measure and confirm" step), with a reason.
+        // The new length goes on every roll and the offcut, and the master's meters left are worked out again from all its runs.
+        // The offcut width can only change while its review is pending; it then gets the stock number for the new width
+        // and the caller re-emails the reviewer (returned reviewToken). Under the minimum, the offcut is scrapped instead.
+        async redo({ runId, lengthM, offcutWidthMm, reason, userEmail }) {
+            const db = DB._getDB();
+            if (!(lengthM > 0)) throw new Error('Enter the actual length cut');
+            if (!reason || !reason.trim()) throw new Error('Enter a reason for the redo');
+
+            const runRef = db.collection('slitRuns').doc(runId);
+            const runSnap = await runRef.get();
+            if (!runSnap.exists) throw new Error('Run not found');
+            const run = { id: runSnap.id, ...runSnap.data() };
+
+            const check = await this.redoCheck(run);
+            if (!check.ok) throw new Error(check.reason);
+            const offcutKept = run.offcutAction === 'kept' && !!check.offcut;
+            const widthChanges = offcutKept && offcutWidthMm > 0 && offcutWidthMm !== run.offcutWidthMm;
+            if (widthChanges && !check.review) {
+                throw new Error('The offcut was already reviewed, so its width can no longer change. Only the length can be redone.');
+            }
+            if (lengthM === run.lengthM && !widthChanges) throw new Error('Nothing changed');
+
+            const masterSnap = await db.collection('masterRolls').where('qrValue', '==', run.masterRollQR).limit(1).get();
+            if (masterSnap.empty) throw new Error('Master roll not found');
+            const masterRef = masterSnap.docs[0].ref;
+            const allRuns = await this.getByMaster(run.masterRollQR);
+            const offcutRef = offcutKept ? db.collection('masterRolls').doc(check.offcut.id) : null;
+            const reviewRef = check.review ? db.collection('offcutReviews').doc(check.review.id) : null;
+
+            // New width: same material and width reuses that number, otherwise the next code for the new width
+            const scrapOffcut = widthChanges && offcutWidthMm < DB.OFFCUT_MIN_MM;
+            const material = offcutKept ? await DB.materialOf(check.offcut) : null;
+            const existingStock = widthChanges && !scrapOffcut ? await DB.existingOffcutStock(offcutWidthMm, material) : null;
+
+            return db.runTransaction(async (tx) => {
+                const masterDoc = await tx.get(masterRef);
+                const rollDocs = await Promise.all(run.labelCodes.map(code => tx.get(db.collection('childRolls').doc(code))));
+                const offcutDoc = offcutRef ? await tx.get(offcutRef) : null;
+                const reviewDoc = reviewRef ? await tx.get(reviewRef) : null;
+                const counterRef = widthChanges && !scrapOffcut && !existingStock ? DB._offcutCounterRef(offcutWidthMm) : null;
+                const counterDoc = counterRef ? await tx.get(counterRef) : null;
+
+                // Checked again inside the transaction, in case a roll moved on or the reviewer answered meanwhile
+                if (rollDocs.some(doc => !doc.exists || doc.data().status !== 'AVAILABLE')) {
+                    throw new Error('Rolls from this run have already left Slitting, so it can\'t be redone.');
+                }
+                if (offcutDoc && (offcutDoc.data().runCount || 0) > 0) {
+                    throw new Error('The offcut from this run has already been slit, so this run can\'t be redone.');
+                }
+                if (widthChanges && (!reviewDoc || reviewDoc.data().status !== DB.OFFCUT_REVIEW.PENDING)) {
+                    throw new Error('The offcut was reviewed meanwhile, so its width can no longer change. Only the length can be redone.');
+                }
+
+                const now = firebase.firestore.FieldValue.serverTimestamp();
+                const master = masterDoc.data();
+
+                // Meters left, worked out again run by run with the new length (same rule as saving: never below 0)
+                let left = master.lengthTotal || DB.MASTER_LENGTH_M;
+                let thisBefore = null;
+                let thisAfter = null;
+                allRuns.forEach(r => {
+                    const len = r.id === run.id ? lengthM : r.lengthM;
+                    const before = left;
+                    left = Math.max(0, before - len);
+                    if (r.id === run.id) {
+                        thisBefore = before;
+                        thisAfter = left;
+                    } else if (r.lengthBefore !== before || r.lengthAfter !== left) {
+                        tx.update(db.collection('slitRuns').doc(r.id), { lengthBefore: before, lengthAfter: left });
+                    }
+                });
+                const remaining = left;
+
+                rollDocs.forEach(doc => tx.update(doc.ref, { lengthM: lengthM }));
+
+                let offcutStock = run.offcutStockNumber || null;
+                let offcutAction = run.offcutAction;
+                let newOffcutWidth = run.offcutWidthMm;
+                let reviewToken = null;
+                if (offcutDoc) {
+                    const offcutUpdate = { lengthTotal: lengthM, lengthRemaining: lengthM };
+                    const reviewUpdate = { lengthM: lengthM };
+                    if (scrapOffcut) {
+                        // Too narrow after all: scrapped. Its label stays on the scrap, so it isn't reused.
+                        offcutAction = 'scrapped';
+                        offcutStock = null;
+                        newOffcutWidth = offcutWidthMm;
+                        Object.assign(offcutUpdate, { widthMm: offcutWidthMm, status: 'discarded', reviewStatus: DB.OFFCUT_REVIEW.DISCARDED });
+                        Object.assign(reviewUpdate, { widthMm: offcutWidthMm, status: DB.OFFCUT_REVIEW.DISCARDED, decidedAt: now, cancelledByRedo: true });
+                    } else if (widthChanges) {
+                        newOffcutWidth = offcutWidthMm;
+                        if (existingStock) {
+                            offcutStock = existingStock;
+                        } else {
+                            const count = counterDoc.exists ? counterDoc.data().next : 1;
+                            offcutStock = DB.offcutStockNumber(offcutWidthMm, count);
+                            tx.set(counterRef, { next: count + 1 }, { merge: true });
+                        }
+                        Object.assign(offcutUpdate, { widthMm: offcutWidthMm, stockNumber: offcutStock });
+                        Object.assign(reviewUpdate, { widthMm: offcutWidthMm, stockNumber: offcutStock });
+                    }
+                    tx.update(offcutRef, offcutUpdate);
+                    if (reviewDoc) {
+                        tx.update(reviewRef, reviewUpdate);
+                        // Still waiting for an answer: the caller sends the reviewer the corrected details
+                        if (!scrapOffcut) reviewToken = reviewRef.id;
+                    }
+                }
+
+                tx.update(runRef, {
+                    lengthM: lengthM,
+                    lengthBefore: thisBefore,
+                    lengthAfter: thisAfter,
+                    offcutWidthMm: newOffcutWidth,
+                    offcutAction: offcutAction,
+                    offcutStockNumber: offcutStock,
+                    redos: firebase.firestore.FieldValue.arrayUnion({
+                        at: new Date().toISOString(),
+                        by: userEmail || null,
+                        reason: reason.trim(),
+                        from: { lengthM: run.lengthM, offcutWidthMm: run.offcutWidthMm || null },
+                        to: { lengthM: lengthM, offcutWidthMm: newOffcutWidth || null }
+                    }),
+                    lastRedoAt: now
+                });
+
+                tx.update(masterRef, {
+                    lengthRemaining: remaining,
+                    status: remaining === 0 ? 'used_up' : 'slit'
+                });
+
+                return {
+                    runNumber: run.runNumber,
+                    remaining: remaining,
+                    offcutAction: offcutAction,
+                    offcutWidth: newOffcutWidth,
+                    offcutStockNumber: offcutStock,
+                    offcutLabelNo: check.offcut ? check.offcut.labelNo : null,
+                    reviewToken: reviewToken
+                };
+            });
         }
     },
 

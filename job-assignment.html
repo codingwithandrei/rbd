@@ -4,7 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Slitting - RBD App</title>
-    <link rel="stylesheet" href="styles.css">
+    <script src="theme.js?v=20261130"></script>
+    <link rel="stylesheet" href="styles.css?v=20261130">
 </head>
 <body>
     <!-- Floating Home Button -->
@@ -134,12 +135,42 @@
                     </div>
                 </div>
 
+                <!-- Redo a saved run's measured length / offcut width (only while its rolls are still at Slitting) -->
+                <div id="stepRedo" class="step" style="display: none;">
+                    <h3 class="form-title" style="font-size: 1.4rem; margin-bottom: 4px;">Redo length / offcut width</h3>
+                    <p id="redoSummary" class="form-subtitle" style="margin-bottom: 16px;"></p>
+                    <div id="redoMessage"></div>
+                    <div id="redoForm" style="display: none;">
+                        <div class="form-group">
+                            <label for="redoLength" class="form-label">Actual length cut (meters) *</label>
+                            <input type="number" id="redoLength" class="form-input" min="1" inputmode="numeric" oninput="clearRedoWarning()">
+                            <p id="redoLengthHint" style="color: var(--gray-600); font-size: 0.9rem; margin-top: 8px;"></p>
+                        </div>
+                        <div class="form-group" id="redoOffcutGroup" style="display: none;">
+                            <label for="redoOffcutWidth" class="form-label">Offcut width (mm) *</label>
+                            <input type="number" id="redoOffcutWidth" class="form-input" min="1" inputmode="numeric" oninput="clearRedoWarning()">
+                            <p id="redoOffcutHint" style="color: var(--gray-600); font-size: 0.9rem; margin-top: 8px;"></p>
+                        </div>
+                        <div class="form-group">
+                            <label for="redoReason" class="form-label">Reason for the redo *</label>
+                            <input type="text" id="redoReason" class="form-input" maxlength="200" placeholder="Measured wrong the first time" oninput="clearRedoWarning()">
+                        </div>
+                        <div id="redoWarning"></div>
+                        <div id="redoError"></div>
+                    </div>
+                    <div class="button-group">
+                        <button type="button" id="redoCancelBtn" class="btn btn-secondary" onclick="closeRedo()">Cancel</button>
+                        <button type="button" id="redoSaveBtn" class="btn btn-primary" onclick="saveRedo()" style="display: none;">Save Redo</button>
+                    </div>
+                </div>
+
                 <!-- Step 4: done -->
                 <div id="stepDone" class="step" style="display: none;">
                     <div class="success-message">
                         <h3 style="margin-bottom: 12px;">Run Saved</h3>
                         <div id="doneDetails"></div>
                     </div>
+                    <button type="button" class="btn btn-secondary btn-block" id="redoLastRunBtn" style="margin-top: 16px;" onclick="openRedo(lastRunId)">Redo length / offcut width</button>
                     <div class="button-group" style="margin-top: 30px;">
                         <button type="button" class="btn btn-primary" id="anotherRunBtn" onclick="window.location.reload()">Start Another Run</button>
                         <button type="button" class="btn btn-secondary" onclick="navigateTo('index.html')">Home</button>
@@ -160,9 +191,9 @@
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
     <script src="firebase-config.js"></script>
     <script src="auth.js"></script>
-    <script src="database.js?v=20261119"></script>
+    <script src="database.js?v=20261125"></script>
     <script src="app.js"></script>
     <script src="scanner.js?v=20261030"></script>
-    <script src="job-assignment.js?v=20261118"></script>
+    <script src="job-assignment.js?v=20261125"></script>
 </body>
 </html>

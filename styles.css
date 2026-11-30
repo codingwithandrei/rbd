@@ -13,7 +13,10 @@
     --gray-50: #f9fafb;
     --gray-100: #f3f4f6;
     --gray-200: #e5e7eb;
+    --gray-300: #d1d5db;
+    --gray-500: #6b7280;
     --gray-600: #4b5563;
+    --gray-700: #374151;
     --gray-800: #1f2937;
     --gray-900: #111827;
     --error-red: #ef4444;
@@ -1693,4 +1696,82 @@ body {
         max-height: 27vw !important;
     }
     .label-preview .roll-label .label-scan-me { font-size: 3.2vw; }
+}
+
+
+/* ---------- Dark mode (toggle on the main page, saved per device by theme.js) ---------- */
+html[data-theme="dark"] {
+    color-scheme: dark;
+    --primary-blue: #60a5fa;
+    --light-blue: #3b82f6;
+    --light-yellow: #3a2e0b;
+    --white: #1e2533;
+    --gray-50: #121722;
+    --gray-100: #1a2130;
+    --gray-200: #2c3546;
+    --gray-300: #3b4558;
+    --gray-500: #8b95a7;
+    --gray-600: #a3adbd;
+    --gray-700: #c3cad6;
+    --gray-800: #dde2ea;
+    --gray-900: #f1f4f8;
+    --error-red: #f87171;
+    --success-green: #34d399;
+}
+html[data-theme="dark"] body { background: var(--gray-50); }
+html[data-theme="dark"] .btn-primary,
+html[data-theme="dark"] .floating-home-button,
+html[data-theme="dark"] .size-option.selected { background: #2563eb; color: #fff; }
+html[data-theme="dark"] .btn-primary:hover,
+html[data-theme="dark"] .floating-home-button:hover { background: #3b82f6; }
+html[data-theme="dark"] .btn-danger { background: #dc2626; color: #fff; }
+html[data-theme="dark"] .btn-yellow { color: #111827; }
+html[data-theme="dark"] .header,
+html[data-theme="dark"] .option-card,
+html[data-theme="dark"] .form-container,
+html[data-theme="dark"] .details-section,
+html[data-theme="dark"] .qr-code-card,
+html[data-theme="dark"] .stock-group-card,
+html[data-theme="dark"] .lot-card { box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4); }
+html[data-theme="dark"] .form-input { background: var(--gray-100); color: var(--gray-900); }
+html[data-theme="dark"] .error-message { background: #3b1518; }
+html[data-theme="dark"] .success-message { background: #0f2e24; color: #a7f3d0; }
+html[data-theme="dark"] .info-message { color: #fcd34d; }
+html[data-theme="dark"] .roll-status-badge.available,
+html[data-theme="dark"] .lot-status-badge.registered,
+html[data-theme="dark"] .status-badge.registered { color: #fcd34d; }
+html[data-theme="dark"] .roll-status-badge.used { background: #3b1518; }
+html[data-theme="dark"] .lot-status-badge.slit,
+html[data-theme="dark"] .status-badge.slit { background: #172a4a; }
+html[data-theme="dark"] .lot-status-badge.unregistered,
+html[data-theme="dark"] .status-badge.unregistered { background: var(--gray-200); }
+html[data-theme="dark"] .roll-stat.available,
+html[data-theme="dark"] .roll-detail-status.available { background: #0f2e24; color: #a7f3d0; }
+html[data-theme="dark"] .roll-stat.used,
+html[data-theme="dark"] .roll-detail-status.used { background: #3b1518; color: #fecaca; }
+html[data-theme="dark"] #printView { background: var(--gray-50); }
+/* The logo is dark artwork on a see-through background: give it a white disc */
+html[data-theme="dark"] img[src*="rbd-logo"]:not(.label-print-item img):not(.roll-label img) { background: #fff; border-radius: 50%; }
+/* QR codes and label previews stay black on white, like the printed paper, so they still scan */
+html[data-theme="dark"] .qrcode-container,
+html[data-theme="dark"] .label-print-item,
+html[data-theme="dark"] .roll-label { background: #fff; color: #000; }
+
+.theme-toggle {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    padding: 6px 14px;
+    border: 1px solid var(--gray-200);
+    border-radius: 999px;
+    background: var(--gray-100);
+    color: var(--gray-800);
+    font-size: 0.85rem;
+    cursor: pointer;
+}
+.theme-toggle:hover { border-color: var(--primary-blue); }
+.header { position: relative; }
+
+@media print {
+    html[data-theme="dark"] body { background: white; color: #000; }
 }

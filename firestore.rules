@@ -123,6 +123,8 @@ service cloud.firestore {
       allow get: if true;
       allow list: if isAuthenticated() && (isAdmin() || hasRole('operator'));
       allow create: if isAuthenticated() && (isAdmin() || hasRole('operator'));
+      // Workers correct a review when they redo a run's length or offcut width at Slitting
+      allow update: if isAuthenticated() && (isAdmin() || hasRole('operator'));
       allow update: if resource.data.status == 'pending'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedAt', 'stockNumber'])
         && request.resource.data.status in ['approved', 'discarded']

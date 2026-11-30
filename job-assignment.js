@@ -11,6 +11,7 @@ let userEmail = null;
 let isSubmitting = false;
 
 let masterWidthMm = DB.MASTER_WIDTH_MM;   // 1300mm, or narrower for an offcut master
+let lastRunId = null;     // The run just saved, for the Redo button on the Run Saved screen
 let offcutKeep = true;    // Offcut of 158mm+ goes back to inventory unless the operator scraps it
 const LENGTH_PRESETS = [100, 500, 1000, 2000, 3000];
 
@@ -110,6 +111,8 @@ async function renderMasterSummary() {
                 (${run.widths.join(', ')} mm) × ${run.lengthM} m
                 ${run.offcutAction === 'kept' ? `· offcut ${run.offcutWidthMm}mm kept` : run.offcutAction === 'scrapped' ? `· offcut ${run.offcutWidthMm}mm scrapped` : ''}
                 <span style="color: var(--gray-600);">· ${run.createdAt ? new Date(run.createdAt).toLocaleDateString() : ''}</span>
+                ${run.redos && run.redos.length ? '<span style="color: var(--gray-600);">· redone</span>' : ''}
+                <button type="button" class="btn btn-secondary btn-small" style="margin-left: 8px; padding: 2px 10px;" onclick="openRedo('${run.id}')">Redo</button>
             </div>
         `).join('');
 }
@@ -668,6 +671,7 @@ async function finishRun() {
         });
 
         await QRScanner.stop();
+        lastRunId = result.runId;
         document.getElementById('doneDetails').innerHTML = `
             <p><strong>Run ${result.runNumber}</strong> · Job ${jobNumber}</p>
             <p>${widths.length} ${widths.length === 1 ? 'roll' : 'rolls'} × ${actual.toLocaleString()} m${actual !== lengthM ? ` (target ${lengthM.toLocaleString()} m)` : ''}</p>
@@ -703,11 +707,239 @@ async function finishRun() {
 // ---------- Helpers ----------
 
 function showStep(id) {
-    ['stepScanMaster', 'stepJob', 'stepRun', 'stepLink', 'stepLength', 'stepDone'].forEach(step => {
+    ['stepScanMaster', 'stepJob', 'stepRun', 'stepLink', 'stepLength', 'stepRedo', 'stepDone'].forEach(step => {
         document.getElementById(step).style.display = step === id ? 'block' : 'none';
     });
 }
 
 function showPageMessage(html) {
     document.getElementById('pageMessage').innerHTML = html;
+}
+
+// ---------- Redo a saved run's length / offcut width ----------
+// Any operator can redo the Measure and confirm step of a saved run, with a reason, while its rolls are still at Slitting.
+
+let redoRun = null;
+let redoInfo = null;          // { ok, reason, offcut, review } from DB.slitRuns.redoCheck
+let redoReturnStep = null;    // the step to go back to on Cancel
+let redoWarned = null;
+let redoSaving = false;
+
+function visibleStep() {
+    const step = ['stepScanMaster', 'stepJob', 'stepRun', 'stepLink', 'stepLength', 'stepDone']
+        .find(id => document.getElementById(id).style.display === 'block');
+    return step || null;
+}
+
+async function openRedo(runId) {
+    if (!runId) return;
+    redoReturnStep = visibleStep();
+    if (redoReturnStep === 'stepLink' || redoReturnStep === 'stepScanMaster') QRScanner.stop();
+    redoRun = null;
+    redoInfo = null;
+    document.getElementById('redoSummary').textContent = 'Loading…';
+    document.getElementById('redoMessage').innerHTML = '';
+    document.getElementById('redoForm').style.display = 'none';
+    document.getElementById('redoSaveBtn').style.display = 'none';
+    document.getElementById('redoCancelBtn').textContent = 'Cancel';
+    showStep('stepRedo');
+    window.scrollTo(0, 0);
+
+    try {
+        const runs = await DB.slitRuns.getByMaster(qrValue);
+        redoRun = runs.find(r => r.id === runId);
+        if (!redoRun) throw new Error('Run not found');
+        redoInfo = await DB.slitRuns.redoCheck(redoRun);
+    } catch (error) {
+        console.error('Error loading run for redo:', error);
+        document.getElementById('redoSummary').textContent = '';
+        document.getElementById('redoMessage').innerHTML = `<div class="error-message">Could not load this run. ${error.message}</div>`;
+        return;
+    }
+
+    const run = redoRun;
+    document.getElementById('redoSummary').textContent =
+        `Run ${run.runNumber} · Job ${run.jobId} · ${run.lanes} ${run.lanes === 1 ? 'roll' : 'rolls'} (${run.widths.join(', ')} mm) × ${run.lengthM.toLocaleString()} m`;
+    if (!redoInfo.ok) {
+        document.getElementById('redoMessage').innerHTML = `<div class="info-message"><strong>Can't redo this run.</strong> ${redoInfo.reason}</div>`;
+        document.getElementById('redoCancelBtn').textContent = 'Back';
+        return;
+    }
+
+    const target = run.targetLengthM || run.lengthM;
+    document.getElementById('redoLength').value = run.lengthM;
+    document.getElementById('redoLengthHint').textContent =
+        `Saved as ${run.lengthM.toLocaleString()} m (target ${target.toLocaleString()} m). The new length goes on every roll${run.offcutAction === 'kept' ? ' and the offcut' : ''}, and the master's meters left are worked out again.`;
+
+    const offcutGroup = document.getElementById('redoOffcutGroup');
+    const widthInput = document.getElementById('redoOffcutWidth');
+    const keptOffcut = run.offcutAction === 'kept' && redoInfo.offcut;
+    offcutGroup.style.display = keptOffcut ? 'block' : 'none';
+    if (keptOffcut) {
+        widthInput.value = run.offcutWidthMm;
+        widthInput.disabled = !redoInfo.review;
+        document.getElementById('redoOffcutHint').textContent = redoInfo.review
+            ? `Saved as ${run.offcutWidthMm} mm (stock ${run.offcutStockNumber}), calculated ${redoCalculatedWidth()} mm. A new width gets its own stock number, and the reviewer gets a corrected email. Under ${DB.OFFCUT_MIN_MM} mm, the offcut is scrapped.`
+            : 'The offcut was already reviewed, so its width is locked. Only the length can be redone.';
+    }
+
+    document.getElementById('redoReason').value = '';
+    document.getElementById('redoForm').style.display = 'block';
+    document.getElementById('redoSaveBtn').style.display = '';
+    clearRedoWarning();
+    document.getElementById('redoError').innerHTML = '';
+    document.getElementById('redoLength').focus();
+}
+
+function closeRedo() {
+    redoRun = null;
+    if (redoReturnStep) {
+        showStep(redoReturnStep);
+        if (redoReturnStep === 'stepLink') startLabelScan();
+        if (redoReturnStep === 'stepScanMaster') startMasterScan();
+    } else {
+        showStep(null);
+    }
+}
+
+function clearRedoWarning() {
+    redoWarned = null;
+    document.getElementById('redoWarning').innerHTML = '';
+    document.getElementById('redoSaveBtn').textContent = 'Save Redo';
+}
+
+function redoCalculatedWidth() {
+    return redoRun.offcutCalculatedWidthMm
+        || masterWidthMm - redoRun.widths.reduce((sum, w) => sum + w, 0);
+}
+
+// Same checks as Finish Run: unusual numbers need a second tap
+function redoWarning(actual, width) {
+    const run = redoRun;
+    const target = run.targetLengthM || run.lengthM;
+    const left = run.lengthBefore;
+    const warnings = [];
+    if (left !== undefined && actual > left) {
+        warnings.push(`${actual.toLocaleString()} m is more than the ${left.toLocaleString()} m the master had before this run. It will be marked as used up.`);
+    } else if (actual < target || actual > target + LENGTH_OVER_MAX) {
+        warnings.push(`${actual.toLocaleString()} m is outside the usual ${target.toLocaleString()}–${(target + LENGTH_OVER_MAX).toLocaleString()} m.`);
+    }
+    if (width && width !== run.offcutWidthMm) {
+        const calculated = redoCalculatedWidth();
+        if (width < DB.OFFCUT_MIN_MM) {
+            warnings.push(`An offcut of ${width} mm is under ${DB.OFFCUT_MIN_MM} mm, so it will be scrapped and removed from inventory.`);
+        } else if (width > calculated) {
+            warnings.push(`The offcut is ${width} mm, wider than the calculated ${calculated} mm.`);
+        } else if (width < calculated - OFFCUT_TRIM_MAX) {
+            warnings.push(`The offcut is ${width} mm, more than ${OFFCUT_TRIM_MAX} mm narrower than the calculated ${calculated} mm.`);
+        }
+    }
+    return warnings.length ? warnings.join(' ') : null;
+}
+
+async function saveRedo() {
+    if (redoSaving || !redoRun || !redoInfo || !redoInfo.ok) return;
+    const errorBox = document.getElementById('redoError');
+    const actual = parseInt(document.getElementById('redoLength').value, 10);
+    const widthInput = document.getElementById('redoOffcutWidth');
+    const widthEditable = document.getElementById('redoOffcutGroup').style.display === 'block' && !widthInput.disabled;
+    const width = widthEditable ? parseInt(widthInput.value, 10) : null;
+    const reason = document.getElementById('redoReason').value.trim();
+
+    if (!actual || actual < 1) {
+        errorBox.innerHTML = '<div class="error-message">Enter the actual length cut.</div>';
+        return;
+    }
+    if (widthEditable && (!width || width < 1)) {
+        errorBox.innerHTML = '<div class="error-message">Enter the measured offcut width.</div>';
+        return;
+    }
+    if (actual === redoRun.lengthM && (!widthEditable || width === redoRun.offcutWidthMm)) {
+        errorBox.innerHTML = '<div class="error-message">Nothing changed. Enter the corrected length or offcut width.</div>';
+        return;
+    }
+    if (!reason) {
+        errorBox.innerHTML = '<div class="error-message">Enter a reason for the redo.</div>';
+        return;
+    }
+    errorBox.innerHTML = '';
+
+    const warning = redoWarning(actual, width);
+    const warnedFor = `${actual}/${width}`;
+    if (warning && redoWarned !== warnedFor) {
+        redoWarned = warnedFor;
+        document.getElementById('redoWarning').innerHTML = `<div class="info-message" style="margin-bottom: 16px;"><strong>Are you sure?</strong> ${warning} Check the numbers, or tap the button again to save.</div>`;
+        document.getElementById('redoSaveBtn').textContent = 'Yes, save';
+        return;
+    }
+
+    redoSaving = true;
+    const button = document.getElementById('redoSaveBtn');
+    button.disabled = true;
+    button.textContent = 'Saving...';
+    try {
+        const result = await DB.slitRuns.redo({
+            runId: redoRun.id,
+            lengthM: actual,
+            offcutWidthMm: width,
+            reason: reason,
+            userEmail: userEmail
+        });
+
+        // The redo is saved either way; a failed email can be resent from the offcut's page
+        let emailNote = '';
+        if (result.reviewToken) {
+            try {
+                await DB.offcutReviews.sendEmail(result.reviewToken);
+                emailNote = ' The reviewer was sent a corrected email.';
+            } catch (error) {
+                console.error('Error sending corrected review email:', error);
+                emailNote = ` <strong>The corrected review email did not send.</strong> Open ${result.offcutLabelNo || 'the offcut'}'s page and tap Resend Review Email.`;
+            }
+        }
+        try {
+            await DB.scanEvents.create({
+                qrValue: qrValue,
+                action: 'run_redo',
+                runId: redoRun.id,
+                reason: reason,
+                department: DB.DEPARTMENTS.SLITTING
+            });
+        } catch (error) {
+            console.error('Error logging redo:', error);
+        }
+
+        const offcutLine = result.offcutAction === 'kept' && redoRun.offcutAction === 'kept'
+            ? `<p>Offcut ${result.offcutLabelNo || ''}: ${result.offcutWidth} mm × ${actual.toLocaleString()} m, stock ${result.offcutStockNumber}.${emailNote}</p>`
+            : result.offcutAction === 'scrapped' && redoRun.offcutAction === 'kept'
+                ? `<p>Offcut ${result.offcutLabelNo || ''} is now ${result.offcutWidth} mm, under ${DB.OFFCUT_MIN_MM} mm, so it was scrapped and removed from inventory. Throw it out.</p>`
+                : '';
+        document.getElementById('redoForm').style.display = 'none';
+        document.getElementById('redoSaveBtn').style.display = 'none';
+        document.getElementById('redoMessage').innerHTML = `
+            <div class="success-message">
+                <h3 style="margin-bottom: 8px;">Run ${result.runNumber} redone</h3>
+                <p>Every roll in the run is now ${actual.toLocaleString()} m.</p>
+                ${offcutLine}
+                <p style="margin-top: 8px;"><strong>Master now has ${result.remaining.toLocaleString()} m left</strong></p>
+                <p style="margin-top: 8px; font-size: 0.9rem;">If any roll labels were already reprinted with the old length, reprint them from the roll's page.</p>
+            </div>
+        `;
+        const cancel = document.getElementById('redoCancelBtn');
+        cancel.textContent = 'Back to Slitting';
+        cancel.onclick = () => navigateTo(`job-assignment.html?qr=${encodeURIComponent(qrValue)}`);
+    } catch (error) {
+        console.error('Error saving redo:', error);
+        errorBox.innerHTML = `
+            <div class="error-message">
+                <p><strong>Not saved.</strong> ${error.message}</p>
+                <p style="margin-top: 8px; font-size: 0.9rem;">Nothing was changed.</p>
+            </div>
+        `;
+    } finally {
+        redoSaving = false;
+        button.disabled = false;
+        if (button.textContent === 'Saving...') button.textContent = 'Save Redo';
+        redoWarned = null;
+    }
 }
