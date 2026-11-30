@@ -29,6 +29,7 @@ function showCSVUpload() {
 
 // Go back to step 1 (selection screen)
 function goBackToStep1() {
+    showPrintSection(true);
     document.getElementById('step1').style.display = 'block';
     document.getElementById('step2').style.display = 'none';
     document.getElementById('step3').style.display = 'none';
@@ -57,6 +58,7 @@ function proceedToQRData() {
 
     // Hide step 1, show step 2
     document.getElementById('step1').style.display = 'none';
+    showPrintSection(false);
     document.getElementById('step2').style.display = 'block';
 
     // Generate input forms for each QR code
@@ -223,8 +225,9 @@ async function handleCSVFile(event) {
         
         alert(message);
         
-        // Navigate to view QR codes page to see the imported codes
-        navigateTo('view-qr-codes.html');
+        // Back to the start, where the print list now shows the imported codes
+        document.getElementById('csvFileInput').value = '';
+        goBackToStep1();
         
     } catch (error) {
         console.error('Error importing CSV:', error);
@@ -460,6 +463,7 @@ function createNewQRCodes() {
     // Reset everything
     document.getElementById('step3').style.display = 'none';
     document.getElementById('step1').style.display = 'block';
+    showPrintSection(true);
     document.getElementById('numberOfQRCodes').value = '';
     qrDataArray = [];
     numberOfQRCodes = 0;
@@ -527,3 +531,19 @@ function printQRCodes() {
     }, 800);
 }
 
+
+// The print list sits under the create choices; it reloads on coming back so new codes show up
+function showPrintSection(visible) {
+    const section = document.getElementById('printSection');
+    if (!section) return;
+    section.style.display = visible ? 'block' : 'none';
+    if (visible && typeof loadQRCodes === 'function') loadQRCodes();
+}
+
+// Old "Print QR Codes" links open here with #print: jump to the print list
+if (location.hash === '#print') {
+    window.addEventListener('load', () => {
+        const section = document.getElementById('printSection');
+        if (section) section.scrollIntoView();
+    });
+}
