@@ -5,6 +5,7 @@ let selectedLotNumber = null;
 let searchQuery = '';
 let searchResults = null;
 let deletedStocksView = false; // Track if viewing deleted stocks
+const openStockSections = new Set(['masters']); // Inventory sections open on the stock list
 
 document.addEventListener('DOMContentLoaded', async function() {
     // Ensure database is initialized
@@ -148,6 +149,8 @@ async function displayStockGroups() {
                 status: roll.status,
                 registeredAt: convertTimestamp(roll.registeredAt),
                 slitAt: convertTimestamp(roll.slitAt),
+                isOffcut: !!roll.isOffcut,
+                widthMm: roll.widthMm,
                 isRegistered: true
             };
         });
@@ -210,61 +213,63 @@ async function displayStockGroups() {
             return;
         }
 
-        container.innerHTML = `
-            <h3 class="form-title" style="font-size: 1.5rem; margin-bottom: 20px;">Master Rolls by Stock Number</h3>
-            <p class="form-subtitle" style="margin-bottom: 24px;">
-                Select stock numbers using checkboxes to delete them
-            </p>
-            <div class="stock-groups-container">
-                ${stockNumbers.map(stockNumber => {
-                    const lots = stockGroups[stockNumber];
-                    const totalLots = lots.length;
-                    const registeredCount = lots.filter(r => r.isRegistered && r.status === 'registered').length;
-                    // Count as "slit" if status is 'slit' OR has child rolls
-                    // Note: slitCount calculation will be done async in the template
-                    const slitCount = lots.filter(r => r.isRegistered && r.status === 'slit').length;
-                    const unregisteredCount = lots.filter(r => !r.isRegistered).length;
-                    
-                    return `
-                        <div class="stock-group-card" style="position: relative; padding-left: 50px;">
-                            <div style="position: absolute; top: 16px; left: 16px; z-index: 10; background: white; padding: 4px; border-radius: 4px;">
-                                <input type="checkbox" class="stock-checkbox" value="${stockNumber}" onchange="updateDeleteButton()" style="width: 20px; height: 20px; cursor: pointer; display: block;" onclick="event.stopPropagation();">
-                            </div>
-                            <div onclick="selectStock('${stockNumber}')" style="cursor: pointer;">
-                                <div class="stock-card-header">
-                                    <h4>Stock Number: ${stockNumber}</h4>
-                                    <div class="stock-badge">${totalLots} ${totalLots === 1 ? 'Lot' : 'Lots'}</div>
-                                </div>
-                                <div class="stock-card-body">
-                                    <div class="stock-stats">
-                                        <div class="stat-item">
-                                            <span class="stat-label">Total Lots:</span>
-                                            <span class="stat-value">${totalLots}</span>
-                                        </div>
-                                        ${unregisteredCount > 0 ? `
-                                        <div class="stat-item">
-                                            <span class="stat-label">Unregistered:</span>
-                                            <span class="stat-value" style="color: var(--gray-600);">${unregisteredCount}</span>
-                                        </div>
-                                        ` : ''}
-                                    <div class="stat-item">
-                                        <span class="stat-label">Registered:</span>
-                                        <span class="stat-value">${registeredCount}</span>
-                                    </div>
-                                    </div>
-                                </div>
-                                <div class="stock-card-footer">
-                                    <button class="btn btn-primary btn-block" onclick="event.stopPropagation(); selectStock('${stockNumber}');">
-                                        View Lots
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-                    `;
-                }).join('')}
-            </div>
+        // Sort stock numbers into sections: master rolls, offcuts (by width), and anything else (test or odd entries)
+        const sections = { masters: [], offcuts: {}, other: [] };
+        stockNumbers.forEach(stockNumber => {
+            const group = stockGroups[stockNumber];
+            const isOffcut = group.some(r => r.isOffcut) || /^0410\d{5,}$/.test(stockNumber);
+            if (isOffcut) {
+                const width = (group.find(r => r.isOffcut && r.widthMm) || {}).widthMm || parseInt(stockNumber.slice(4, -2), 10) || 0;
+                (sections.offcuts[width] = sections.offcuts[width] || []).push(stockNumber);
+            } else if (/^\d+$/.test(stockNumber)) {
+                sections.masters.push(stockNumber);
+            } else {
+                sections.other.push(stockNumber);
+            }
+        });
+        const offcutWidths = Object.keys(sections.offcuts).map(Number).sort((x, y) => x - y);
+        const offcutCount = offcutWidths.reduce((sum, w) => sum + sections.offcuts[w].length, 0);
+
+        const row = (stockNumber) => {
+            const lots = stockGroups[stockNumber];
+            const totalLots = lots.length;
+            const unregisteredCount = lots.filter(r => !r.isRegistered).length;
+            const detail = unregisteredCount > 0 ? `${totalLots - unregisteredCount} registered · ${unregisteredCount} not yet` : '';
+            return `
+                <div class="stock-row" onclick="selectStock('${stockNumber}')">
+                    <input type="checkbox" class="stock-checkbox" value="${stockNumber}" onchange="updateDeleteButton()" onclick="event.stopPropagation();" aria-label="Select ${stockNumber} to delete">
+                    <span class="stock-row-number">${stockNumber}</span>
+                    <span class="stock-row-detail">${detail}</span>
+                    <span class="stock-badge">${totalLots} ${totalLots === 1 ? 'lot' : 'lots'}</span>
+                    <span class="stock-row-arrow" aria-hidden="true">›</span>
+                </div>
+            `;
+        };
+        const section = (key, title, count, body) => count === 0 ? '' : `
+            <details class="stock-section" data-section="${key}" ${openStockSections.has(key) ? 'open' : ''}>
+                <summary><span>${title}</span><span class="stock-section-count">${count} ${count === 1 ? 'stock number' : 'stock numbers'}</span></summary>
+                <div class="stock-section-body">${body}</div>
+            </details>
         `;
-        
+
+        container.innerHTML = `
+            <h3 class="form-title" style="font-size: 1.5rem; margin-bottom: 8px;">Master Rolls by Stock Number</h3>
+            <p class="form-subtitle" style="margin-bottom: 20px;">
+                Open a section and tap a stock number to see its lots. Tick the boxes to delete stock numbers.
+            </p>
+            ${section('masters', 'Master rolls', sections.masters.length, sections.masters.map(row).join(''))}
+            ${section('offcuts', 'Offcuts', offcutCount, offcutWidths.map(w => `
+                <div class="stock-subhead">${w ? `${w} mm` : 'Width not set'}</div>
+                ${sections.offcuts[w].map(row).join('')}
+            `).join(''))}
+            ${section('other', 'Other (test or unusual stock numbers)', sections.other.length, sections.other.map(row).join(''))}
+        `;
+        // Remember which sections are open, so coming back from a stock number keeps them open
+        container.querySelectorAll('.stock-section').forEach(el => el.addEventListener('toggle', () => {
+            if (el.open) openStockSections.add(el.dataset.section);
+            else openStockSections.delete(el.dataset.section);
+        }));
+
         // Initialize delete button state after rendering
         setTimeout(() => {
             updateDeleteButton();

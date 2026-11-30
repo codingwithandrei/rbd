@@ -1699,6 +1699,78 @@ body {
 }
 
 
+/* Inventory: stock numbers in collapsible sections, one short row each */
+.stock-section {
+    border: 1px solid var(--gray-200);
+    border-radius: 12px;
+    margin-bottom: 12px;
+    background: var(--white);
+    overflow: hidden;
+}
+.stock-section > summary {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 16px;
+    font-weight: 700;
+    font-size: 1.1rem;
+    color: var(--primary-blue);
+    cursor: pointer;
+    list-style: none;
+}
+.stock-section > summary::-webkit-details-marker { display: none; }
+.stock-section > summary::before {
+    content: '▸';
+    display: inline-block;
+    margin-right: 4px;
+    transition: transform 0.15s ease;
+}
+.stock-section[open] > summary::before { transform: rotate(90deg); }
+.stock-section > summary > span:first-child { flex: 1; }
+.stock-section-count {
+    font-size: 0.85rem;
+    font-weight: 500;
+    color: var(--gray-600);
+}
+.stock-section-body { border-top: 1px solid var(--gray-200); }
+.stock-subhead {
+    padding: 8px 16px;
+    background: var(--gray-50);
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: var(--gray-600);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+.stock-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 16px;
+    border-top: 1px solid var(--gray-100);
+    cursor: pointer;
+}
+.stock-row:first-child { border-top: none; }
+.stock-row:hover { background: var(--gray-50); }
+.stock-row .stock-checkbox { width: 20px; height: 20px; flex-shrink: 0; cursor: pointer; }
+.stock-row-number {
+    font-weight: 600;
+    color: var(--gray-900);
+    font-variant-numeric: tabular-nums;
+    word-break: break-all;
+}
+.stock-row-detail {
+    flex: 1;
+    font-size: 0.8rem;
+    color: var(--gray-600);
+}
+.stock-row-arrow {
+    font-size: 1.4rem;
+    line-height: 1;
+    color: var(--gray-500);
+}
+
 /* ---------- Dark mode (toggle on the main page, saved per device by theme.js) ---------- */
 html[data-theme="dark"] {
     color-scheme: dark;
@@ -1725,7 +1797,8 @@ html[data-theme="dark"] .size-option.selected { background: #2563eb; color: #fff
 html[data-theme="dark"] .btn-primary:hover,
 html[data-theme="dark"] .floating-home-button:hover { background: #3b82f6; }
 html[data-theme="dark"] .btn-danger { background: #dc2626; color: #fff; }
-html[data-theme="dark"] .btn-yellow { color: #111827; }
+html[data-theme="dark"] .btn-yellow,
+html[data-theme="dark"] .stock-badge { color: #111827; }
 html[data-theme="dark"] .header,
 html[data-theme="dark"] .option-card,
 html[data-theme="dark"] .form-container,
