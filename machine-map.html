@@ -50,6 +50,50 @@
             background: rgba(37, 99, 235, 0.08);
         }
 
+        /* The machine boxes are part of the map picture; a tint with multiply colors the white box and keeps the name readable */
+        .hotspot.state-operational,
+        .hotspot.state-maintenance,
+        .hotspot.state-down {
+            border-radius: 6px;
+            mix-blend-mode: multiply;
+        }
+        .hotspot.state-operational { background: rgba(34, 197, 94, 0.55); }
+        .hotspot.state-maintenance { background: rgba(249, 115, 22, 0.6); }
+        .hotspot.state-down { background: rgba(239, 68, 68, 0.6); }
+        .hotspot.state-operational:hover,
+        .hotspot.state-maintenance:hover,
+        .hotspot.state-down:hover { border-color: #111827; }
+
+        .status-details {
+            margin: -2px 0 10px;
+            font-size: 0.85rem;
+            color: #1f2937;
+        }
+        .status-details div { margin-bottom: 3px; }
+        .status-details .label { color: #6b7280; }
+
+        .map-legend {
+            display: flex;
+            gap: 16px;
+            flex-wrap: wrap;
+            justify-content: center;
+            margin-top: 12px;
+            font-size: 0.85rem;
+            color: var(--gray-600);
+        }
+        .map-legend span::before {
+            content: '';
+            display: inline-block;
+            width: 12px;
+            height: 12px;
+            border-radius: 3px;
+            margin-right: 6px;
+            vertical-align: -1px;
+        }
+        .map-legend .legend-operational::before { background: #4ade80; }
+        .map-legend .legend-maintenance::before { background: #fb923c; }
+        .map-legend .legend-down::before { background: #f87171; }
+
         .hotspot-label,
         .hotspot-resize {
             display: none;
@@ -209,7 +253,7 @@
     <div class="container">
         <header class="header">
             <h1 class="logo">Machine Map</h1>
-            <p class="subtitle">Hover machines to view status and image placeholder</p>
+            <p class="subtitle">Hover or tap a machine to see its status and photo</p>
         </header>
 
         <main class="main-content">
@@ -226,9 +270,15 @@
                     <div class="machine-popover hidden" id="machinePopover">
                         <div class="popover-title">Heat Shrink (Machine #1)</div>
                         <div class="status-row">Status: <span id="machineStatus" class="status-pill status-unknown">Loading...</span></div>
+                        <div id="machineDetails" class="status-details"></div>
                         <img id="machinePhoto" src="heat-shrink-machine.png" alt="Machine" class="machine-photo">
                         <div id="machinePhotoPlaceholder" class="photo-placeholder" style="display:none;">Machine image placeholder</div>
                     </div>
+                </div>
+                <div class="map-legend">
+                    <span class="legend-operational">Operational</span>
+                    <span class="legend-maintenance">Maintenance</span>
+                    <span class="legend-down">Down</span>
                 </div>
             </div>
         </main>
@@ -268,7 +318,7 @@
             { key: 'seamer_2', name: 'Seamer 2', machineId: '5', left: 9.7, top: 43.68, width: 9.8, height: 5.4, photo: 'images/seamer2.jpg' },
             { key: 'seamer_1', name: 'Seamer 1', machineId: '4', left: 21, top: 43.83, width: 9.8, height: 5.4, photo: 'images/seamer1.jpg' },
 
-            { key: 'digicon', name: 'DIGICON', machineId: '15', left: 67.3, top: 46.17, width: 8.7, height: 13.9, photo: 'images/digicon.jpg' },
+            { key: 'digicon', name: 'DIGICON', machineId: '18', left: 67.3, top: 46.17, width: 8.7, height: 13.9, photo: 'images/digicon.jpg' },
             { key: 'hp_6900', name: 'HP 6900', machineId: '16', left: 76.8, top: 46.47, width: 8.3, height: 13.45, photo: 'images/hp6900.jpg' },
             { key: 'hp_8600', name: 'HP 8600', machineId: '17', left: 85.9, top: 46.33, width: 7.6, height: 13.14, photo: 'images/hp8600.jpg' },
 
@@ -278,7 +328,6 @@
             { key: 'heat_shrink', name: 'Heat Shrink Tun', machineId: '1', left: 6, top: 77.64, width: 12.3, height: 5.8, photo: 'heat-shrink-machine.png' }
         ];
 
-        let machineStatusById = {};
         let editableConfig = [];
         let hotspotElements = [];
         let isCalibrateMode = false;
@@ -295,6 +344,28 @@
             return { text: raw, className: 'status-unknown' };
         }
 
+        // Columns are found by their heading in the sheet (row 1), so they can be moved around.
+        // Status, Last performed date and Next Due date already exist; Status since, Expected back and Reason are the extra ones.
+        const SHEET_COLUMNS = {
+            since: /status since|down since|since/,
+            expectedBack: /expected|estimated|back up|eta/,
+            reason: /reason|why/,
+            status: /status/,
+            lastPerformed: /last performed|last maintenance|last pm/,
+            nextDue: /next due/
+        };
+
+        // A sheet cell as text: dates come as Date(2026,10,3) unless formatted, so turn those into a readable date
+        function cellText(cell) {
+            if (!cell || cell.v === null || cell.v === undefined || cell.v === '') return '';
+            if (cell.f) return String(cell.f).trim();
+            const match = /^Date\((\d+),(\d+),(\d+)/.exec(String(cell.v));
+            if (match) return new Date(+match[1], +match[2], +match[3]).toLocaleDateString();
+            return String(cell.v).trim();
+        }
+
+        let machineInfoById = {};
+
         async function fetchMachineStatuses() {
             try {
                 const url = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:json&sheet=${encodeURIComponent(SHEET_TAB)}`;
@@ -308,22 +379,76 @@
                 }
 
                 const payload = JSON.parse(text.slice(start, end + 1));
+                const cols = payload?.table?.cols || [];
                 const rows = payload?.table?.rows || [];
-                const statusMap = {};
 
+                // Which column holds what (first match wins; "Status since" is claimed before plain "Status")
+                const index = {};
+                Object.entries(SHEET_COLUMNS).forEach(([field, pattern]) => {
+                    const i = cols.findIndex((col, n) => pattern.test(String(col.label || '').toLowerCase())
+                        && !Object.values(index).includes(n));
+                    if (i !== -1) index[field] = i;
+                });
+                if (index.status === undefined) index.status = 1; // Column B
+
+                const infoMap = {};
                 for (const row of rows) {
-                    // Sheet format: A = Machine #, B = Machine Status
+                    // Column A = Machine #
                     const machineNumber = row?.c?.[0]?.v;
-                    const status = row?.c?.[1]?.v;
-                    if (machineNumber !== null && machineNumber !== undefined) {
-                        statusMap[String(machineNumber).trim()] = status || 'Unknown';
-                    }
+                    if (machineNumber === null || machineNumber === undefined) continue;
+                    const info = {};
+                    Object.keys(SHEET_COLUMNS).forEach(field => {
+                        info[field] = index[field] === undefined ? '' : cellText(row.c[index[field]]);
+                    });
+                    info.status = info.status || 'Unknown';
+                    infoMap[String(machineNumber).trim()] = info;
                 }
-                machineStatusById = statusMap;
+                machineInfoById = infoMap;
             } catch (error) {
                 console.error('Failed to fetch machine status from Google Sheets:', error);
-                machineStatusById = {};
+                machineInfoById = {};
             }
+            colorHotspots();
+        }
+
+        // Green / orange / red box behind each machine's name
+        function colorHotspots() {
+            hotspotElements.forEach(({ spot }) => {
+                const info = machineInfoById[spot.dataset.machineId];
+                const status = normalizeStatus(info ? info.status : '');
+                spot.classList.remove('state-operational', 'state-maintenance', 'state-down');
+                if (!isCalibrateMode && status.className !== 'status-unknown') {
+                    spot.classList.add(status.className.replace('status-', 'state-'));
+                }
+            });
+        }
+
+        // What the popover shows under the status, depending on the status
+        function statusDetails(status, info) {
+            if (!info) return [];
+            const notRecorded = 'Not recorded';
+            if (status.className === 'status-operational') {
+                const lines = [['Last maintenance', info.lastPerformed || notRecorded]];
+                if (info.nextDue) lines.push(['Next due', info.nextDue]);
+                return lines;
+            }
+            if (status.className === 'status-maintenance') {
+                const lines = [
+                    ['In maintenance since', info.since || notRecorded],
+                    ['Expected back', info.expectedBack || 'Not set']
+                ];
+                if (info.reason) lines.push(['Work', info.reason]);
+                return lines;
+            }
+            if (status.className === 'status-down') {
+                const lines = [
+                    ['Down since', info.since || notRecorded],
+                    ['Reason', info.reason || notRecorded]
+                ];
+                if (info.expectedBack) lines.push(['Expected back', info.expectedBack]);
+                return lines;
+            }
+            return [];
         }
 
         function showPopover(hotspotEl) {
@@ -343,10 +468,23 @@
                 ? `${machineName} (Machine #${machineId})`
                 : `${machineName} (Machine ID not linked)`;
 
-            const rawStatus = machineId ? (machineStatusById[machineId] || 'Unknown') : 'Unknown';
-            const status = normalizeStatus(rawStatus);
+            const info = machineId ? machineInfoById[machineId] : null;
+            const status = normalizeStatus(info ? info.status : 'Unknown');
             statusEl.textContent = status.text;
             statusEl.className = `status-pill ${status.className}`;
+
+            // Sheet text goes in with textContent, never as HTML
+            const detailsEl = document.getElementById('machineDetails');
+            detailsEl.innerHTML = '';
+            statusDetails(status, info).forEach(([label, value]) => {
+                const line = document.createElement('div');
+                const labelEl = document.createElement('span');
+                labelEl.className = 'label';
+                labelEl.textContent = `${label}: `;
+                line.appendChild(labelEl);
+                line.appendChild(document.createTextNode(value));
+                detailsEl.appendChild(line);
+            });
 
             if (photo) {
                 photoEl.src = photo;
@@ -531,6 +669,11 @@
 
                 spot.addEventListener('mouseenter', () => showPopover(spot));
                 spot.addEventListener('mouseleave', hidePopover);
+                // Phones and tablets have no hover: tap a machine to show it, tap elsewhere to close
+                spot.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    showPopover(spot);
+                });
 
                 if (isCalibrateMode) {
                     const label = document.createElement('div');
@@ -567,7 +710,10 @@
             }
 
             renderHotspots();
+            document.addEventListener('click', hidePopover);
             await fetchMachineStatuses();
+            // Pick up changes made in the sheet while the page is open
+            setInterval(fetchMachineStatuses, 2 * 60 * 1000);
         });
     </script>
 </body>
