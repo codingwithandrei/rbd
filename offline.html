@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#2563eb">
+    <title>No connection - RBD App</title>
+    <!-- Shown by the service worker when a page can't load. Self-contained: no other files needed. -->
+    <script>
+        try { if (localStorage.getItem('rbd-theme') === 'dark') document.documentElement.setAttribute('data-theme', 'dark'); } catch (e) {}
+    </script>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+            min-height: 100vh; display: flex; align-items: center; justify-content: center;
+            padding: 24px; background: #f9fafb; color: #111827; text-align: center;
+        }
+        html[data-theme="dark"] { color-scheme: dark; }
+        html[data-theme="dark"] body { background: #121722; color: #f1f4f8; }
+        .box { max-width: 420px; }
+        .icon { font-size: 3rem; margin-bottom: 12px; }
+        h1 { font-size: 1.5rem; margin-bottom: 8px; }
+        p { color: #6b7280; margin-bottom: 24px; line-height: 1.5; }
+        html[data-theme="dark"] p { color: #8b95a7; }
+        button {
+            font: inherit; font-size: 1.1rem; font-weight: 600; padding: 14px 28px; border: 0; border-radius: 8px;
+            background: #2563eb; color: #fff; cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+    <div class="box">
+        <div class="icon">📶</div>
+        <h1>No connection</h1>
+        <p>No connection - reconnect and try again.</p>
+        <button type="button" onclick="location.reload()">Try again</button>
+    </div>
+</body>
+</html>
