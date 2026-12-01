@@ -60,6 +60,40 @@
         .hotspot.state-operational { background: rgba(34, 197, 94, 0.55); }
         .hotspot.state-maintenance { background: rgba(249, 115, 22, 0.6); }
         .hotspot.state-down { background: rgba(239, 68, 68, 0.6); }
+        /* Down or in maintenance with no update for a day: dashed outline and a "!" badge */
+        .hotspot.stale {
+            outline: 2px dashed #111827;
+            outline-offset: 2px;
+        }
+        .hotspot.stale::after {
+            content: '!';
+            position: absolute;
+            top: -9px;
+            right: -9px;
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: #111827;
+            color: #fff;
+            font-size: 12px;
+            font-weight: 800;
+            line-height: 18px;
+            text-align: center;
+            mix-blend-mode: normal;
+        }
+        .popover-hint {
+            font-size: 0.8rem;
+            color: #2563eb;
+            font-weight: 600;
+            margin: -4px 0 8px;
+        }
+        .popover-hint:empty { display: none; }
+        .map-legend .legend-stale::before {
+            background: transparent;
+            outline: 2px dashed var(--gray-800);
+            outline-offset: -2px;
+        }
+
         .hotspot.state-operational:hover,
         .hotspot.state-maintenance:hover,
         .hotspot.state-down:hover { border-color: #111827; }
@@ -253,7 +287,7 @@
     <div class="container">
         <header class="header">
             <h1 class="logo">Machine Map</h1>
-            <p class="subtitle">Hover or tap a machine to see its status and photo</p>
+            <p class="subtitle">Hover or tap a machine to see its status; click it to update</p>
         </header>
 
         <main class="main-content">
@@ -271,6 +305,7 @@
                         <div class="popover-title">Heat Shrink (Machine #1)</div>
                         <div class="status-row">Status: <span id="machineStatus" class="status-pill status-unknown">Loading...</span></div>
                         <div id="machineDetails" class="status-details"></div>
+                        <div id="popoverHint" class="popover-hint"></div>
                         <img id="machinePhoto" src="heat-shrink-machine.png" alt="Machine" class="machine-photo">
                         <div id="machinePhotoPlaceholder" class="photo-placeholder" style="display:none;">Machine image placeholder</div>
                     </div>
@@ -279,6 +314,7 @@
                     <span class="legend-operational">Operational</span>
                     <span class="legend-maintenance">Maintenance</span>
                     <span class="legend-down">Down</span>
+                    <span class="legend-stale">No update in 24 h</span>
                 </div>
             </div>
         </main>
@@ -295,9 +331,9 @@
     <script src="firebase-config.js"></script>
     <script src="auth.js"></script>
     <script src="app.js"></script>
+    <script src="machine-sheet.js?v=20261201"></script>
     <script>
-        const SHEET_ID = '1EB0YOVXuM26vHOcMiU4pZQzsPChS71WEl-pCQXfdCdI';
-        const SHEET_TAB = 'Asset List';
+        // Machine status comes from the [RBD] Equipment Maintenance sheet (machine-sheet.js)
 
         // Hotspot positions are percentages relative to the layout image area.
         // You can fine tune any box by adjusting left/top/width/height.
@@ -344,66 +380,11 @@
             return { text: raw, className: 'status-unknown' };
         }
 
-        // Columns are found by their heading in the sheet (row 1), so they can be moved around.
-        // Status, Last performed date and Next Due date already exist; Status since, Expected back and Reason are the extra ones.
-        const SHEET_COLUMNS = {
-            since: /status since|down since|since/,
-            expectedBack: /expected|estimated|back up|eta/,
-            reason: /reason|why/,
-            status: /status/,
-            lastPerformed: /last performed|last maintenance|last pm/,
-            nextDue: /next due/
-        };
-
-        // A sheet cell as text: dates come as Date(2026,10,3) unless formatted, so turn those into a readable date
-        function cellText(cell) {
-            if (!cell || cell.v === null || cell.v === undefined || cell.v === '') return '';
-            if (cell.f) return String(cell.f).trim();
-            const match = /^Date\((\d+),(\d+),(\d+)/.exec(String(cell.v));
-            if (match) return new Date(+match[1], +match[2], +match[3]).toLocaleDateString();
-            return String(cell.v).trim();
-        }
-
         let machineInfoById = {};
 
         async function fetchMachineStatuses() {
             try {
-                const url = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:json&sheet=${encodeURIComponent(SHEET_TAB)}`;
-                const response = await fetch(url);
-                const text = await response.text();
-
-                const start = text.indexOf('{');
-                const end = text.lastIndexOf('}');
-                if (start === -1 || end === -1) {
-                    throw new Error('Unexpected Google Sheets response format.');
-                }
-
-                const payload = JSON.parse(text.slice(start, end + 1));
-                const cols = payload?.table?.cols || [];
-                const rows = payload?.table?.rows || [];
-
-                // Which column holds what (first match wins; "Status since" is claimed before plain "Status")
-                const index = {};
-                Object.entries(SHEET_COLUMNS).forEach(([field, pattern]) => {
-                    const i = cols.findIndex((col, n) => pattern.test(String(col.label || '').toLowerCase())
-                        && !Object.values(index).includes(n));
-                    if (i !== -1) index[field] = i;
-                });
-                if (index.status === undefined) index.status = 1; // Column B
-
-                const infoMap = {};
-                for (const row of rows) {
-                    // Column A = Machine #
-                    const machineNumber = row?.c?.[0]?.v;
-                    if (machineNumber === null || machineNumber === undefined) continue;
-                    const info = {};
-                    Object.keys(SHEET_COLUMNS).forEach(field => {
-                        info[field] = index[field] === undefined ? '' : cellText(row.c[index[field]]);
-                    });
-                    info.status = info.status || 'Unknown';
-                    infoMap[String(machineNumber).trim()] = info;
-                }
-                machineInfoById = infoMap;
+                machineInfoById = await MachineSheet.machines();
             } catch (error) {
                 console.error('Failed to fetch machine status from Google Sheets:', error);
                 machineInfoById = {};
@@ -416,9 +397,10 @@
             hotspotElements.forEach(({ spot }) => {
                 const info = machineInfoById[spot.dataset.machineId];
                 const status = normalizeStatus(info ? info.status : '');
-                spot.classList.remove('state-operational', 'state-maintenance', 'state-down');
+                spot.classList.remove('state-operational', 'state-maintenance', 'state-down', 'stale');
                 if (!isCalibrateMode && status.className !== 'status-unknown') {
                     spot.classList.add(status.className.replace('status-', 'state-'));
+                    if (MachineSheet.staleHours(info)) spot.classList.add('stale');
                 }
             });
         }
@@ -438,7 +420,7 @@
                     ['Expected back', info.expectedBack || 'Not set']
                 ];
                 if (info.reason) lines.push(['Work', info.reason]);
-                return lines;
+                return withStale(lines, info);
             }
             if (status.className === 'status-down') {
                 const lines = [
@@ -446,9 +428,15 @@
                     ['Reason', info.reason || notRecorded]
                 ];
                 if (info.expectedBack) lines.push(['Expected back', info.expectedBack]);
-                return lines;
+                return withStale(lines, info);
             }
             return [];
+        }
+
+        function withStale(lines, info) {
+            const hours = MachineSheet.staleHours(info);
+            if (hours) lines.push(['⚠', MachineSheet.staleText(hours)]);
+            return lines;
         }
 
         function showPopover(hotspotEl) {
@@ -463,6 +451,8 @@
             const machineName = hotspotEl.dataset.machineName || 'Machine';
             const machineId = hotspotEl.dataset.machineId || '';
             const photo = hotspotEl.dataset.photo || FALLBACK_PHOTO;
+            document.getElementById('popoverHint').textContent = !machineId ? ''
+                : lastPointerType === 'mouse' ? 'Click to update this machine' : 'Tap again to update this machine';
 
             titleEl.textContent = machineId
                 ? `${machineName} (Machine #${machineId})`
@@ -526,10 +516,21 @@
             popover.style.left = `${finalLeft}px`;
             popover.style.top = `${finalTop}px`;
             popover.classList.remove('hidden');
+            popoverSpot = hotspotEl;
         }
 
         function hidePopover() {
             document.getElementById('machinePopover').classList.add('hidden');
+            popoverSpot = null;
+        }
+
+        // Which hotspot the popover is showing, and whether the last press was a finger (no hover on phones)
+        let popoverSpot = null;
+        let lastPointerType = 'mouse';
+
+        function openMachine(spot) {
+            const id = spot.dataset.machineId;
+            if (id) navigateTo(`machine.html?id=${encodeURIComponent(id)}`);
         }
 
         function round2(value) {
@@ -667,12 +668,19 @@
                 spot.dataset.machineId = machine.machineId || '';
                 spot.dataset.photo = machine.photo || '';
 
-                spot.addEventListener('mouseenter', () => showPopover(spot));
-                spot.addEventListener('mouseleave', hidePopover);
-                // Phones and tablets have no hover: tap a machine to show it, tap elsewhere to close
+                spot.addEventListener('pointerdown', (e) => { lastPointerType = e.pointerType || 'mouse'; });
+                spot.addEventListener('mouseenter', () => { if (lastPointerType === 'mouse') showPopover(spot); });
+                spot.addEventListener('mouseleave', () => { if (lastPointerType === 'mouse') hidePopover(); });
+                // Click opens the machine page. Phones and tablets have no hover: the first tap shows the
+                // popover, a second tap on the same machine opens it, a tap elsewhere closes it.
                 spot.addEventListener('click', (e) => {
                     e.stopPropagation();
-                    showPopover(spot);
+                    if (isCalibrateMode) return;
+                    if (lastPointerType === 'mouse' || popoverSpot === spot) {
+                        openMachine(spot);
+                    } else {
+                        showPopover(spot);
+                    }
                 });
 
                 if (isCalibrateMode) {

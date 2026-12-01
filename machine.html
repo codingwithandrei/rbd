@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Machine - RBD App</title>
+    <script src="theme.js?v=20261130"></script>
+    <link rel="stylesheet" href="styles.css?v=20261130b">
+    <style>
+        .status-pill {
+            display: inline-block;
+            border-radius: 999px;
+            padding: 4px 12px;
+            font-weight: 700;
+            font-size: 0.9rem;
+        }
+        .status-operational { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
+        .status-down { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
+        .status-maintenance { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
+        .status-unknown { background: #e5e7eb; color: #374151; border: 1px solid #d1d5db; }
+
+        .machine-status-row { text-align: center; margin-bottom: 16px; }
+
+        .choice-group { display: grid; gap: 10px; margin-bottom: 18px; }
+        .choice {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            border: 2px solid var(--gray-300);
+            border-radius: 10px;
+            padding: 12px 14px;
+            cursor: pointer;
+            font-weight: 600;
+            background: var(--white);
+            color: var(--gray-800);
+        }
+        .choice input { width: 18px; height: 18px; margin: 0; }
+        .choice .dot { width: 12px; height: 12px; border-radius: 3px; flex-shrink: 0; }
+        .choice.selected { border-color: var(--primary-blue); }
+        .dot-operational { background: #4ade80; }
+        .dot-maintenance { background: #fb923c; }
+        .dot-down { background: #f87171; }
+
+        .field-hint { color: var(--gray-600); font-size: 0.85rem; margin-top: 6px; }
+        textarea.form-input { min-height: 84px; resize: vertical; font-family: inherit; }
+
+        .photo-preview { margin-top: 10px; max-width: 100%; max-height: 220px; border-radius: 8px; border: 1px solid var(--gray-300); display: none; }
+
+        .history-item {
+            border: 1px solid var(--gray-200);
+            border-radius: 10px;
+            padding: 12px 14px;
+            margin-bottom: 10px;
+            font-size: 0.92rem;
+        }
+        .history-item .when { color: var(--gray-600); font-size: 0.85rem; margin-bottom: 4px; }
+        .history-item .issue { font-weight: 600; margin-bottom: 4px; }
+        .history-item .notes { white-space: pre-line; color: var(--gray-700); }
+        .history-item .open-tag { color: #b45309; font-weight: 700; }
+        .history-item a { color: var(--primary-blue); margin-right: 10px; }
+
+        .stale-warning {
+            background: #fff7ed;
+            border: 1px solid #fdba74;
+            color: #9a3412;
+            border-radius: 10px;
+            padding: 10px 14px;
+            margin-bottom: 16px;
+            font-size: 0.92rem;
+        }
+        html[data-theme="dark"] .stale-warning { background: #431407; color: #fed7aa; border-color: #9a3412; }
+    </style>
+</head>
+<body>
+    <button class="floating-home-button" onclick="navigateTo('machine-map.html')" title="Back to the Machine Map">
+        🗺️ Map
+    </button>
+
+    <div class="container">
+        <header class="header">
+            <h1 class="logo" id="machineTitle">Machine</h1>
+            <p class="subtitle" id="machineSubtitle">Loading…</p>
+        </header>
+
+        <main class="main-content">
+            <div class="form-container">
+                <div class="machine-status-row"><span id="machineStatus" class="status-pill status-unknown">Loading…</span></div>
+                <div id="staleWarning" class="stale-warning" style="display: none;"></div>
+                <div id="machineInfo"></div>
+                <div id="pageMessage"></div>
+
+                <!-- Operators and admins: change the status -->
+                <form id="updateForm" style="display: none; margin-top: 24px;" onsubmit="submitUpdate(event)">
+                    <h3 class="form-title" id="formTitle" style="font-size: 1.3rem; margin-bottom: 14px;">Update</h3>
+                    <div class="choice-group" id="choiceGroup"></div>
+
+                    <div id="formFields" style="display: none;">
+                        <div class="form-group" id="reasonGroup">
+                            <label for="reason" class="form-label" id="reasonLabel">Reason *</label>
+                            <input type="text" id="reason" class="form-input" maxlength="300">
+                        </div>
+                        <div class="form-group" id="noteGroup">
+                            <label for="note" class="form-label" id="noteLabel">Note</label>
+                            <textarea id="note" class="form-input" maxlength="1000"></textarea>
+                        </div>
+                        <div class="form-group" id="expectedGroup">
+                            <label for="expectedBack" class="form-label">Expected back</label>
+                            <input type="date" id="expectedBack" class="form-input">
+                            <p class="field-hint">Leave empty if you don't know yet.</p>
+                        </div>
+                        <div class="form-group" id="partsGroup">
+                            <label for="parts" class="form-label">Parts used</label>
+                            <input type="text" id="parts" class="form-input" maxlength="300" placeholder="e.g. drive belt B-42">
+                        </div>
+                        <div class="form-group" id="costGroup">
+                            <label for="cost" class="form-label">Repair cost ($)</label>
+                            <input type="number" id="cost" class="form-input" min="0" step="0.01" inputmode="decimal">
+                            <p class="field-hint">Added to the repair cost already logged for this job.</p>
+                        </div>
+                        <div class="form-group">
+                            <label for="photo" class="form-label">Photo</label>
+                            <input type="file" id="photo" class="form-input" accept="image/*" onchange="previewPhoto()">
+                            <img id="photoPreview" class="photo-preview" alt="Photo to upload">
+                            <p class="field-hint">Saved to the Machine photos folder in Google Drive.</p>
+                        </div>
+                        <div id="formError"></div>
+                        <button type="submit" id="saveBtn" class="btn btn-primary btn-block">Save</button>
+                    </div>
+                </form>
+
+                <div id="readOnlyNote" class="info-message" style="display: none; margin-top: 20px;">
+                    Your account can view machines but not change them. Ask an admin for operator access.
+                </div>
+
+                <h3 class="form-title" style="font-size: 1.2rem; margin: 28px 0 12px;">Recent repairs</h3>
+                <div id="history"><p class="field-hint">Loading…</p></div>
+            </div>
+        </main>
+
+        <footer class="footer">
+            <img src="rbd-logo.png.png" alt="RBD Logo" style="max-width: 80px; height: auto; margin-bottom: 8px; display: block; margin-left: auto; margin-right: auto;">
+            <p>&copy; 2026 RBD Packaging</p>
+        </footer>
+    </div>
+
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
+    <script src="firebase-config.js"></script>
+    <script src="auth.js"></script>
+    <script src="app.js"></script>
+    <script src="machine-sheet.js?v=20261201"></script>
+    <script src="machine.js?v=20261201"></script>
+</body>
+</html>
