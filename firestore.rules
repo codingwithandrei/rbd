@@ -22,12 +22,18 @@ service cloud.firestore {
       return isAuthenticated() && (getUserRole() == role || isAdmin());
     }
     
-    // Users collection - only authenticated users can read their own data
-    // Users can create their own document on first login, admins can write to any
+    // Users collection - only authenticated users can read their own data.
+    // Nobody can give themselves a role: on first login a user creates their own document as a viewer
+    // (only the owner's email starts as admin), and after that they can only update their last login time.
+    // Roles are changed by an admin (here or in the Firebase console).
     match /users/{userId} {
       allow read: if isAuthenticated() && (request.auth.uid == userId || isAdmin());
-      allow create: if isAuthenticated() && request.auth.uid == userId; // Users can create their own document
-      allow update: if isAuthenticated() && (request.auth.uid == userId || isAdmin()); // Users can update their own, admins can update any
+      allow create: if isAuthenticated() && request.auth.uid == userId
+        && (request.resource.data.role == 'viewer'
+          || (request.resource.data.role == 'admin' && request.auth.token.email == 'andrein@rbdpack.com'));
+      allow update: if isAuthenticated() && request.auth.uid == userId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastLogin']);
+      allow create, update: if isAdmin();
       allow delete: if isAdmin();
     }
     

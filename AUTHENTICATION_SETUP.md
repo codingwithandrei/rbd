@@ -28,8 +28,10 @@
 2. Click **Add user** button
 3. Enter:
    - **Email**: `andrein@rbdpack.com`
-   - **Password**: `550crow`
+   - **Password**: a strong password you keep private (never write it in this repo — it is public)
 4. Click **Add user**
+5. In **Authentication** → **Settings** → **User actions**, turn off **Enable create (sign-up)** so only
+   accounts you add here can sign in
 
 ### Step 3: Deploy Security Rules
 
@@ -75,6 +77,9 @@ The role is automatically assigned when a user first logs in:
 - `andrein@rbdpack.com` → `admin` role
 - All other users → `viewer` role (default)
 
+Users can't change their own role (the security rules block it). To make someone an operator or admin,
+edit the `role` field of their document in the `users` collection in the Firebase Console.
+
 ### QR Scanning Without Login
 
 QR scanning pages work without authentication:
@@ -89,7 +94,7 @@ These pages can read/write data for the specific QR code being scanned, but cann
 
 1. **Test Login**:
    - Go to `login.html`
-   - Sign in with `andrein@rbdpack.com` / `550crow`
+   - Sign in with the admin account
    - Should redirect to `index.html`
    - Should see your email and role in the header
 
