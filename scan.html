@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Scan - RBD App</title>
+    <script src="theme.js?v=20261130"></script>
+    <link rel="stylesheet" href="styles.css?v=20261130b">
+</head>
+<body>
+    <button class="floating-home-button" onclick="navigateTo('index.html')" title="Return to Home">
+        🏠 Home
+    </button>
+
+    <div class="container">
+        <header class="header">
+            <h1 class="logo">Scan</h1>
+            <p class="subtitle">Point the camera at a roll label or a master roll QR</p>
+        </header>
+
+        <main class="main-content">
+            <div class="form-container">
+                <div id="scanBox" class="scanner-box"></div>
+                <div id="scanStatus" class="scanner-status"></div>
+                <div class="manual-code-row">
+                    <input type="text" id="manualCode" class="form-input" placeholder="Or type a label number (B-0012) or LOT-STOCK" onkeydown="if (event.key === 'Enter') submitManualCode()">
+                    <button type="button" class="btn btn-secondary" onclick="submitManualCode()">Go</button>
+                </div>
+            </div>
+        </main>
+
+        <footer class="footer">
+            <img src="rbd-logo.png.png" alt="RBD Logo" style="max-width: 80px; height: auto; margin-bottom: 8px; display: block; margin-left: auto; margin-right: auto;">
+            <p>&copy; 2026 RBD Packaging</p>
+        </footer>
+    </div>
+
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+    <script src="firebase-config.js"></script>
+    <script src="auth.js"></script>
+    <script src="database.js?v=20261125"></script>
+    <script src="app.js"></script>
+    <script src="scanner.js?v=20261030"></script>
+    <script src="scan.js?v=20261201"></script>
+</body>
+</html>

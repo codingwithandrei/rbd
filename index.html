@@ -19,6 +19,13 @@
         </header>
 
         <main class="main-content">
+            <div style="width: 100%;">
+            <!-- One scanner for any roll label or master roll QR, inside the app -->
+            <button type="button" id="scanButton" class="btn btn-primary btn-block" onclick="navigateTo('scan.html')"
+                style="max-width: 520px; margin: 0 auto 24px; display: block; font-size: 1.25rem; padding: 18px;">
+                📷 Scan a label or QR
+            </button>
+
             <div class="options-grid">
                 <div class="option-card" onclick="navigateTo('generate-qr.html')">
                     <div class="card-icon">🔲</div>
@@ -56,6 +63,7 @@
                     <p>View machine layout and hover for machine status</p>
                 </div>
 
+            </div>
             </div>
         </main>
 
