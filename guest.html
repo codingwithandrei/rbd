@@ -33,7 +33,7 @@
                     </div>
                     <div class="form-group">
                         <label for="guestReason" class="form-label">Reason for visit</label>
-                        <input type="text" id="guestReason" class="form-input" maxlength="200" autocomplete="off" required>
+                        <select id="guestReason" class="form-input" required></select>
                     </div>
                     <div class="form-group">
                         <label for="guestHost" class="form-label">Who are you visiting?</label>
@@ -141,11 +141,24 @@
             show('signOutBtn');
         }
 
+        // The reasons, the people under each, and the "not sure" choice, from the sheet
+        let list = { reasons: [], notSure: '' };
+
+        // Only the chosen reason's people
+        function showHosts() {
+            const chosen = list.reasons.find(r => r.reason === el('guestReason').value);
+            el('guestHost').disabled = !chosen;
+            el('guestHost').replaceChildren(new Option(chosen ? 'Choose a name' : 'Choose a reason first', ''),
+                ...(chosen ? [...chosen.hosts, list.notSure].map(name => new Option(name, name)) : []));
+        }
+        el('guestReason').addEventListener('change', showHosts);
+
         async function showForm() {
             try {
-                const list = await call();
-                el('guestHost').replaceChildren(new Option('Choose a name', ''),
-                    ...list.hosts.map(name => new Option(name, name)), new Option(list.notSure, list.notSure));
+                list = await call();
+                el('guestReason').replaceChildren(new Option('Choose a reason', ''),
+                    ...list.reasons.map(r => new Option(r.reason, r.reason)));
+                showHosts();
                 el('guestMessage').replaceChildren();
                 show('guestForm');
             } catch (error) {

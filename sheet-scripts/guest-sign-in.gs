@@ -5,12 +5,13 @@
  * Setup, once:
  *  1. Make a new Google Sheet, open Extensions > Apps Script, paste this file in and save.
  *  2. Run "setup" and allow the permissions. It adds the tabs and the 5-minute check.
- *  3. Fill in the Staff tab (name and email of everyone a guest can pick) and the Backup tab
- *     (emails that get every guest notice).
+ *  3. Fill in the Staff tab: one row per reason and person (someone under two reasons gets two rows).
+ *     The reasons are what a guest picks from, in the order they first appear. Emails on the Backup tab
+ *     get every guest notice; it can be empty.
  *  4. Deploy > New deployment > Web app, execute as Me, access Anyone. Put its /exec link in guest.html.
  * After changing this file, deploy a New version of the same deployment so the link stays the same.
  *
- * Each sign-in adds a row to Visitors and emails the person being visited plus everyone on Backup.
+ * Each sign-in adds a row to Visitors and emails everyone listed for that reason plus everyone on Backup.
  * After an hour the guest is emailed a reminder with a link to sign out or say they are still here (which
  * starts another hour). 15 minutes after an unanswered reminder they are signed out automatically
  * ("Signed out by" says Automatic, so it isn't proof that they left).
@@ -25,7 +26,7 @@ const STAFF_SHEET = 'Staff';
 const BACKUP_SHEET = 'Backup';
 const VISITORS_SHEET = 'Visitors';
 const HEADINGS = {
-  [STAFF_SHEET]: ['Name', 'Email'],
+  [STAFF_SHEET]: ['Reason', 'Name', 'Email'],
   [BACKUP_SHEET]: ['Email'],
   [VISITORS_SHEET]: ['Signed in', 'Name', 'Company', 'Reason', 'Visiting', 'Guest email', 'Emailed',
     'Reminder time', 'Last said still here', 'Signed out', 'Signed out by', 'Notes', 'Visit code']
@@ -54,10 +55,16 @@ function setup() {
 
 // ---------------------------------------------------------------- From the guest page
 
-// The names a guest can pick. No emails.
+// The reasons a guest can pick, with the names under each. No emails.
 function doGet() {
   try {
-    return json_({ ok: true, hosts: staff_().map(s => s.name), notSure: NOT_SURE });
+    const reasons = [];
+    staff_().forEach(s => {
+      let entry = reasons.find(r => r.reason === s.reason);
+      if (!entry) reasons.push(entry = { reason: s.reason, hosts: [] });
+      entry.hosts.push(s.name);
+    });
+    return json_({ ok: true, reasons: reasons, notSure: NOT_SURE });
   } catch (err) {
     console.error(err);
     return json_({ ok: false, error: 'The staff list could not be loaded.' });
@@ -91,7 +98,9 @@ function signIn_(req) {
   };
   if (!entry.name || !entry.company || !entry.reason || !entry.visiting) throw userError_('Please fill in every box.');
   if (entry.email && !/^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/.test(entry.email)) throw userError_('Check your email address.');
-  const host = staff_().find(s => s.name === entry.visiting);
+  const group = staff_().filter(s => s.reason === entry.reason);
+  if (!group.length) throw userError_('Pick a reason for your visit from the list.');
+  const host = group.find(s => s.name === entry.visiting);
   if (!host && entry.visiting !== NOT_SURE) throw userError_('Pick who you are visiting from the list.');
 
   // Sending the same visit twice (a retry on bad signal) doesn't add it twice
@@ -111,12 +120,11 @@ function signIn_(req) {
 
   let emailed = !!found.emailed;
   if (!emailed) {
-    const backups = backups_();
-    const to = [...new Set((host ? [host.email] : []).concat(backups).map(a => a.toLowerCase()))];
+    const to = [...new Set(group.map(s => s.email).concat(backups_()).map(a => a.toLowerCase()))];
     const body = `${found.name} from ${found.company} has signed in at the entrance.\n\n`
       + `Visiting: ${found.visiting}\nReason: ${found.reason}\nTime: ${time_(found.signedIn)}\n\n`
-      + (host ? `If you are not ${host.name}, you are getting this as a backup in case they are away.`
-        : 'The guest was not sure who to ask for. Please meet them at the entrance.');
+      + (host ? `Everyone listed for ${entry.reason} gets this email, in case ${host.name} is away.`
+        : `The guest was not sure who to ask for. Everyone listed for ${entry.reason} gets this email.`);
     const sent = to.filter(address => send_(address, `Guest at the entrance: ${found.name} (${found.company})`, body));
     emailed = sent.length > 0;
     const failed = to.filter(address => sent.indexOf(address) === -1);
@@ -203,9 +211,9 @@ function rows_(name, columns) {
 }
 
 function staff_() {
-  return rows_(STAFF_SHEET, 2)
-    .map(r => ({ name: clean_(r[0], 80), email: clean_(r[1], 120) }))
-    .filter(s => s.name && s.email);
+  return rows_(STAFF_SHEET, 3)
+    .map(r => ({ reason: clean_(r[0], 80), name: clean_(r[1], 80), email: clean_(r[2], 120) }))
+    .filter(s => s.reason && s.name && s.email);
 }
 
 function backups_() {
