@@ -75,6 +75,7 @@
                     <button type="submit" id="signInBtn" class="btn btn-primary btn-block">Check in</button>
                 </form>
 
+                <button type="button" id="acceptBtn" class="btn btn-primary btn-block" style="display: none; margin-top: 24px;">Accept</button>
                 <a id="callBtn" href="tel:+17146304391" class="btn btn-yellow btn-block" style="display: none; margin-top: 24px; text-align: center;"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="vertical-align: -5px; margin-right: 8px;"><path d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C10.6 21 3 13.4 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.2.2 2.4.6 3.6.1.3 0 .7-.2 1z"/></svg>Call</a>
                 <button type="button" id="stillHereBtn" class="btn btn-secondary btn-block" style="display: none; margin-top: 24px;">I'm still here</button>
                 <button type="button" id="signOutBtn" class="btn btn-primary btn-block" style="display: none; margin-top: 24px;">Check out</button>
@@ -93,6 +94,9 @@
         const GUEST_URL = 'https://script.google.com/macros/s/AKfycbwJRQJFmUixIpn06zALmefxw7v_-mmhCxrCD7P2W1YcJdJBz6PrCFl8-Xlvjw16KuwM/exec';
         const STORE_KEY = 'rbd-guest-visit';
         const el = id => document.getElementById(id);
+
+        // The side door's QR code adds ?door=side; every other link is the front door
+        const DOOR = new URLSearchParams(location.search).get('door') === 'side' ? 'side' : 'front';
 
         // The code of this phone's visit, so scanning the sign again offers Check out
         function savedCode(value) {
@@ -140,7 +144,7 @@
         }
 
         function show(...ids) {
-            ['guestPolicy', 'guestForm', 'callBtn', 'stillHereBtn', 'signOutBtn', 'againBtn'].forEach(id => {
+            ['guestPolicy', 'guestForm', 'acceptBtn', 'callBtn', 'stillHereBtn', 'signOutBtn', 'againBtn'].forEach(id => {
                 el(id).style.display = ids.includes(id) ? 'block' : 'none';
             });
         }
@@ -211,6 +215,7 @@
                 const result = await call({
                     action: 'signIn',
                     code: pendingCode,
+                    door: DOOR,
                     name: el('guestName').value,
                     company: el('guestCompany').value,
                     phone: el('guestPhone').value,
@@ -251,9 +256,49 @@
 
         el('againBtn').addEventListener('click', () => {
             currentCode = null;
-            history.replaceState(null, '', location.pathname);
+            history.replaceState(null, '', location.pathname + (DOOR === 'side' ? '?door=side' : ''));
             el('guestForm').reset();
             showForm();
+        });
+
+        // Staff open this from their email. Accepting takes a tap, because some email systems open links on their own.
+        const acceptCode = new URLSearchParams(location.search).get('accept');
+
+        function showAccept(guest) {
+            const who = `${guest.name} from ${guest.company}`;
+            if (guest.acceptedBy) {
+                showMessage('success', `Accepted by ${guest.acceptedBy}`, `${guest.acceptedBy} accepted ${who} at ${guest.accepted} (${guest.entrance.toLowerCase()}).`);
+            } else if (guest.signedOut) {
+                showMessage('info', 'Already checked out', `${who} checked out at ${guest.signedOut}.`);
+            } else {
+                showMessage('info', `Guest at the ${guest.entrance.toLowerCase()}`,
+                    `${who}. Reason: ${guest.reason}. Phone: ${guest.phone}. Checked in at ${guest.signedIn}. Tap Accept to be assigned as ${guest.you}. Everyone who got the email will be told.`);
+                show('acceptBtn');
+                return;
+            }
+            show();
+        }
+
+        async function startAccept() {
+            try {
+                const { guest } = await call({ action: 'acceptStatus', code: acceptCode });
+                if (guest) showAccept(guest);
+                else showMessage('error', 'Guest not found', 'This link is not valid.');
+            } catch (error) {
+                showMessage('error', 'Could not load the guest', error.message);
+            }
+        }
+
+        el('acceptBtn').addEventListener('click', async () => {
+            el('acceptBtn').disabled = true;
+            el('acceptBtn').textContent = 'Accepting…';
+            try {
+                showAccept((await call({ action: 'accept', code: acceptCode })).guest);
+            } catch (error) {
+                showMessage('error', 'Not accepted', error.message);
+            }
+            el('acceptBtn').disabled = false;
+            el('acceptBtn').textContent = 'Accept';
         });
 
         async function start() {
@@ -261,6 +306,7 @@
                 showMessage('error', 'Check-in is not set up yet', 'Please call the person you are visiting.');
                 return;
             }
+            if (acceptCode !== null) return startAccept();
             // The reminder email's link only opens the visit; signing out takes a tap, because some
             // email systems open links on their own
             const linked = new URLSearchParams(location.search).get('visit');

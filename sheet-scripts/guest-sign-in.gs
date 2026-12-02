@@ -8,11 +8,15 @@
  *  3. Fill in the Staff tab: one row per reason and person (someone under two reasons gets two rows).
  *     The reasons are what a guest picks from, in the order they first appear. Emails on the Backup tab
  *     get every guest notice; it can be empty. Only guests who pick "Other" are asked who they are visiting.
- *  4. Deploy > New deployment > Web app, execute as Me, access Anyone. Put its /exec link in guest.html.
+ *  4. Services > add "Gmail API". In appsscript.json set oauthScopes to spreadsheets.currentonly,
+ *     script.scriptapp, gmail.send and userinfo.email, so the script can send mail but not read it.
+ *  5. Deploy > New deployment > Web app, execute as Me, access Anyone. Put its /exec link in guest.html.
  * After changing this file, deploy a New version of the same deployment so the link stays the same.
  *
  * Each sign-in adds a row to Visitors and emails everyone listed for that reason, or only
- * the person picked under Other, plus everyone on Backup.
+ * the person picked under Other, plus everyone on Backup. The email says which door the guest is at.
+ * Each person's email has their own Accept link. The first to accept is assigned, and everyone who got
+ * the email is told in the same thread.
  * After an hour the guest is emailed a reminder with a link to sign out or say they are still here (which
  * starts another hour). 15 minutes after an unanswered reminder they are signed out automatically
  * ("Signed out by" says Automatic, so it isn't proof that they left).
@@ -30,10 +34,12 @@ const HEADINGS = {
   [STAFF_SHEET]: ['Reason', 'Name', 'Email'],
   [BACKUP_SHEET]: ['Email'],
   [VISITORS_SHEET]: ['Signed in', 'Name', 'Company', 'Phone', 'Reason', 'Visiting', 'Guest email', 'Emailed',
-    'Reminder time', 'Last said still here', 'Signed out', 'Signed out by', 'Notes', 'Visit code']
+    'Reminder time', 'Last said still here', 'Signed out', 'Signed out by', 'Notes', 'Visit code',
+    'Entrance', 'Accepted by', 'Accepted', 'Accept codes']
 };
 const COL = { signedIn: 1, name: 2, company: 3, phone: 4, reason: 5, visiting: 6, guestEmail: 7, emailed: 8,
-  reminded: 9, stillHere: 10, signedOut: 11, signedOutBy: 12, notes: 13, code: 14 };
+  reminded: 9, stillHere: 10, signedOut: 11, signedOutBy: 12, notes: 13, code: 14,
+  entrance: 15, acceptedBy: 16, accepted: 17, acceptCodes: 18 };
 // The reason whose guests are asked who they are visiting
 const OTHER = 'Other';
 const NOT_SURE = 'Not sure / not listed';
@@ -50,8 +56,8 @@ function setup() {
     sheet.getRange(1, 1, 1, HEADINGS[name].length).setValues([HEADINGS[name]]).setFontWeight('bold');
     sheet.setFrozenRows(1);
   });
-  // Signed in, Reminder time, Last said still here, Signed out: show the time as well as the date
-  ss.getSheetByName(VISITORS_SHEET).getRangeList(['A2:A', 'I2:K']).setNumberFormat('mmm d, yyyy h:mm am/pm');
+  // Signed in, Reminder time, Last said still here, Signed out, Accepted: show the time as well as the date
+  ss.getSheetByName(VISITORS_SHEET).getRangeList(['A2:A', 'I2:K', 'Q2:Q']).setNumberFormat('mmm d, yyyy h:mm am/pm');
   const hasTrigger = ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'checkVisits');
   if (!hasTrigger) ScriptApp.newTrigger('checkVisits').timeBased().everyMinutes(5).create();
 }
@@ -82,6 +88,8 @@ function doPost(e) {
     if (req.action === 'signIn') result = signIn_(req);
     else if (req.action === 'signOut') result = withLock_(() => signOut_(req.code));
     else if (req.action === 'stillHere') result = withLock_(() => stillHere_(req.code));
+    else if (req.action === 'accept') result = accept_(req.code);
+    else if (req.action === 'acceptStatus') result = { ok: true, guest: acceptStatus_(req.code) };
     else if (req.action === 'status') result = { ok: true, visit: status_(req.code) };
     else throw userError_('Unknown request.');
   } catch (err) {
@@ -98,7 +106,8 @@ function signIn_(req) {
     phone: clean_(req.phone, 30),
     reason: clean_(req.reason, 200),
     visiting: clean_(req.visiting, 80),
-    email: clean_(req.email, 120)
+    email: clean_(req.email, 120),
+    entrance: req.door === 'side' ? 'Side shipping door' : 'Front door'
   };
   if (!entry.name || !entry.company || !entry.phone || !entry.reason) throw userError_('Please fill in every box.');
   if (entry.phone.replace(/\D/g, '').length < 7) throw userError_('Check your phone number.');
@@ -109,6 +118,7 @@ function signIn_(req) {
   const host = group.find(s => s.name === entry.visiting);
   if (entry.reason === OTHER && !host && entry.visiting !== NOT_SURE) throw userError_('Pick who you are visiting from the list.');
 
+  const to = [...new Set((host ? [host] : group).map(s => s.email).concat(backups_()).map(a => a.toLowerCase()))];
   // Sending the same visit twice (a retry on bad signal) doesn't add it twice
   const found = withLock_(() => {
     const existing = findVisit_(req.code);
@@ -119,25 +129,27 @@ function signIn_(req) {
     const sheet = visitorsSheet_();
     const row = sheet.getLastRow() + 1;
     sheet.getRange(row, 1, 1, HEADINGS[VISITORS_SHEET].length).setValues([[now, asText_(entry.name), asText_(entry.company),
-      asText_(entry.phone), asText_(entry.reason), asText_(entry.visiting), asText_(entry.email), '', '', '', '', '', '', asText_(req.code)]]);
+      asText_(entry.phone), asText_(entry.reason), asText_(entry.visiting), asText_(entry.email), '', '', '', '', '', '', asText_(req.code),
+      entry.entrance, '', '', asText_(to.map(address => `${newCode_()} ${address}`).join(', '))]]);
     SpreadsheetApp.flush();
     return findVisit_(req.code);
   });
 
   let emailed = !!found.emailed;
   if (!emailed) {
-    const to = [...new Set((host ? [host] : group).map(s => s.email).concat(backups_()).map(a => a.toLowerCase()))];
-    const body = `${found.name} from ${found.company} has checked in at the entrance.\n\n`
-      + `Reason: ${found.reason}\n${found.visiting ? `Visiting: ${found.visiting}\n` : ''}Phone: ${found.phone}\nTime: ${time_(found.signedIn)}\n\n`
+    const people = acceptCodes_(found);
+    const body = `${found.name} from ${found.company} has checked in at the ${found.entrance.toLowerCase()}.\n\n`
+      + `Entrance: ${found.entrance}\nReason: ${found.reason}\n${found.visiting ? `Visiting: ${found.visiting}\n` : ''}Phone: ${found.phone}\nTime: ${time_(found.signedIn)}\n\n`
       + (host ? `The guest asked for ${host.name}.`
         : `${entry.visiting ? 'The guest was not sure who to ask for. ' : ''}Everyone listed for ${entry.reason} gets this email.`);
-    const sent = to.filter(address => send_(address, `Guest at the entrance: ${found.name} (${found.company})`, body));
+    const sent = people.filter(p => send_(p.email, subject_(found), body,
+      { label: 'Accept', link: `${APP_URL}?accept=${p.code}` }, found)).map(p => p.email);
     emailed = sent.length > 0;
-    const failed = to.filter(address => sent.indexOf(address) === -1);
+    const failed = people.map(p => p.email).filter(address => sent.indexOf(address) === -1);
     const sheet = visitorsSheet_();
     const row = findVisit_(req.code).row;
     sheet.getRange(row, COL.emailed).setValue(sent.join(', '));
-    if (!to.length) sheet.getRange(row, COL.notes).setValue('No one to email: fill in the Staff and Backup tabs');
+    if (!people.length) sheet.getRange(row, COL.notes).setValue('No one to email: fill in the Staff and Backup tabs');
     else sheet.getRange(row, COL.notes).setValue(failed.length ? 'Not emailed: ' + failed.join(', ') : '');
   }
   return { ok: true, emailed: emailed, visit: status_(req.code) };
@@ -161,6 +173,78 @@ function stillHere_(code) {
   }
   return { ok: true, visit: status_(code) };
 }
+
+// ---------------------------------------------------------------- Accepting a guest
+
+// The people emailed about a visit, each with the code in their own Accept link
+function acceptCodes_(visit) {
+  return String(visit.acceptCodes || '').split(', ').filter(Boolean).map(pair => {
+    const [code, email] = pair.split(' ');
+    return { code: code, email: email };
+  });
+}
+
+function findAccept_(code) {
+  for (const visit of visits_()) {
+    const person = acceptCodes_(visit).find(p => p.code === code);
+    if (person) {
+      const staff = staff_().find(s => s.email.toLowerCase() === person.email);
+      return { visit: visit, you: staff ? staff.name : person.email };
+    }
+  }
+  return null;
+}
+
+// What an Accept link shows; the code in it is what lets them see it
+function acceptStatus_(code) {
+  const found = findAccept_(code);
+  if (!found) return null;
+  const visit = found.visit;
+  return {
+    you: found.you,
+    name: visit.name,
+    company: visit.company,
+    phone: visit.phone,
+    reason: visit.reason,
+    entrance: visit.entrance,
+    signedIn: time_(visit.signedIn),
+    signedOut: visit.signedOut ? time_(visit.signedOut) : '',
+    acceptedBy: visit.acceptedBy,
+    accepted: visit.accepted ? time_(visit.accepted) : ''
+  };
+}
+
+// The first to accept is assigned; everyone else emailed is told who it is
+function accept_(code) {
+  const taken = withLock_(() => {
+    const found = findAccept_(code);
+    if (!found) throw userError_('This link is not valid.');
+    if (found.visit.acceptedBy || found.visit.signedOut) return null;
+    visitorsSheet_().getRange(found.visit.row, COL.acceptedBy, 1, 2).setValues([[asText_(found.you), new Date()]]);
+    SpreadsheetApp.flush();
+    return found;
+  });
+  if (taken) {
+    const visit = taken.visit;
+    const body = `${taken.you} has accepted ${visit.name} from ${visit.company} and is assigned to meet them at the ${visit.entrance.toLowerCase()}.`;
+    const failed = acceptCodes_(visit).filter(p => !send_(p.email, 'Re: ' + subject_(visit), body, null, visit)).map(p => p.email);
+    if (failed.length) {
+      const now = findAccept_(code).visit;
+      visitorsSheet_().getRange(now.row, COL.notes).setValue(asText_((now.notes ? now.notes + '; ' : '') + 'Acceptance not emailed: ' + failed.join(', ')));
+    }
+  }
+  return { ok: true, guest: acceptStatus_(code) };
+}
+
+function subject_(visit) {
+  return `Guest at the ${visit.entrance.toLowerCase()}: ${visit.name} (${visit.company})`;
+}
+
+function newCode_() {
+  return Utilities.getUuid().replace(/-/g, '');
+}
+
+// ---------------------------------------------------------------- The guest's visit
 
 // What the guest's own page shows; the visit code is what lets them see it
 function status_(code) {
@@ -242,15 +326,52 @@ function markSignedOut_(row, by) {
   visitorsSheet_().getRange(row, COL.signedOut, 1, 2).setValues([[new Date(), by]]);
 }
 
-// One address per email, so a bad address can't stop the others
-function send_(to, subject, body) {
+// One address per email, so a bad address can't stop the others. Sent as raw mail because only that can
+// set References, which is what keeps a visit's emails in one thread.
+function send_(to, subject, body, button, visit) {
   try {
-    MailApp.sendEmail({ to: to, subject: subject, body: body, name: 'RBD Guest Check-in' });
+    const html = `<div style="font-family:Arial,sans-serif;font-size:15px">${escape_(body).replace(/\n/g, '<br>')}`
+      + (button ? `<p style="margin:24px 0"><a href="${button.link}" style="background:#2563eb;color:#ffffff;padding:12px 28px;`
+        + `border-radius:8px;text-decoration:none;font-weight:bold">${button.label}</a></p>` : '') + '</div>';
+    const text = body + (button ? `\n\n${button.label}: ${button.link}` : '');
+    const boundary = newCode_();
+    const thread = visit ? `<guest-${visit.signedIn.getTime()}@rbd-weld.vercel.app>` : '';
+    const part = (type, content) => [`--${boundary}`, `Content-Type: ${type}; charset=UTF-8`, 'Content-Transfer-Encoding: base64', '',
+      base64_(content).match(/.{1,76}/g).join('\r\n')];
+    const mime = [
+      `From: RBD Guest Check-in <${Session.getEffectiveUser().getEmail()}>`,
+      `To: ${to}`,
+      `Subject: ${encodeHeader_(subject)}`,
+      ...(thread ? [`In-Reply-To: ${thread}`, `References: ${thread}`] : []),
+      'MIME-Version: 1.0',
+      `Content-Type: multipart/alternative; boundary="${boundary}"`,
+      '',
+      ...part('text/plain', text),
+      ...part('text/html', html),
+      `--${boundary}--`
+    ].join('\r\n');
+    Gmail.Users.Messages.send({ raw: Utilities.base64EncodeWebSafe(mime) }, 'me');
     return true;
   } catch (err) {
     console.error(err);
     return false;
   }
+}
+
+function base64_(text) {
+  return Utilities.base64Encode(text, Utilities.Charset.UTF_8);
+}
+
+// Encoded in short pieces, as mail headers require, so any name is safe in a subject
+function encodeHeader_(text) {
+  const letters = [...text];
+  const pieces = [];
+  while (letters.length) pieces.push(`=?UTF-8?B?${base64_(letters.splice(0, 10).join(''))}?=`);
+  return pieces.join('\r\n ');
+}
+
+function escape_(text) {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 function withLock_(fn) {

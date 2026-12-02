@@ -14,6 +14,7 @@
         p { font-size: 26px; margin: 0 0 12px; }
         #qr { display: inline-block; margin: 32px 0; }
         #qr img, #qr canvas { width: 380px; max-width: 80vw; height: auto; }
+        #door { font-size: 14px; color: #666; }
         button { font-size: 18px; padding: 12px 28px; cursor: pointer; }
         @media print { button { display: none; } body { padding: 24px; } }
     </style>
@@ -25,10 +26,14 @@
     <p>We will let the person you are visiting know you are here.</p>
     <div id="qr"></div>
     <p>Please scan again to check out when you leave.</p>
+    <p id="door"></p>
     <button type="button" onclick="window.print()">Print</button>
     <script>
+        // guest-sign is the front door's sign; guest-sign?door=side is the side shipping door's
+        const side = new URLSearchParams(location.search).get('door') === 'side';
+        document.getElementById('door').textContent = side ? 'Side shipping door' : 'Front door';
         new QRCode(document.getElementById('qr'), {
-            text: 'https://rbd-weld.vercel.app/guest',
+            text: 'https://rbd-weld.vercel.app/guest' + (side ? '?door=side' : ''),
             width: 760,
             height: 760,
             correctLevel: QRCode.CorrectLevel.M
