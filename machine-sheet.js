@@ -96,10 +96,41 @@ const MachineSheet = {
             });
             info.sinceDate = index.since === undefined ? null : this.cellDate(row.c[index.since]);
             info.lastUpdateDate = index.lastUpdate === undefined ? null : this.cellDate(row.c[index.lastUpdate]);
+            info.lastPerformedDate = index.lastPerformed === undefined ? null : this.cellDate(row.c[index.lastPerformed]);
             info.status = info.status || 'Unknown';
             byId[info.machineNo] = info;
         }
+        try {
+            await this.addLastRepairs(byId);
+        } catch (error) {
+            // The status still shows without it
+            console.warn('Could not read the Repair log for last maintenance dates:', error);
+        }
         return byId;
+    },
+
+    // "Last maintenance" = the newest Resolved Date in the Repair log for each machine (or the Asset List's
+    // "Last performed date" column, if the sheet has one and it's newer). Rows without an Item ID match by name.
+    async addLastRepairs(byId) {
+        const { cols, rows } = await this.fetchTab(this.LOG_TAB);
+        const index = this.columnIndex(cols, this.LOG_COLUMNS);
+        if (index.resolved === undefined) return;
+        const byName = {};
+        Object.values(byId).forEach(info => { if (info.name) byName[info.name.trim().toLowerCase()] = info; });
+        rows.forEach(row => {
+            if (!row?.c) return;
+            const resolved = this.cellDate(row.c[index.resolved]);
+            if (!resolved) return;
+            const id = index.itemId === undefined ? '' : this.cellText(row.c[index.itemId]).replace(/\.0$/, '');
+            const name = index.itemName === undefined ? '' : this.cellText(row.c[index.itemName]).trim().toLowerCase();
+            const info = id ? byId[id] : byName[name];
+            if (!info) return;
+            if (!info.lastPerformedDate || resolved > info.lastPerformedDate) {
+                info.lastPerformedDate = resolved;
+                const pad = n => String(n).padStart(2, '0');
+                info.lastPerformed = `${pad(resolved.getMonth() + 1)}/${pad(resolved.getDate())}/${resolved.getFullYear()}`;
+            }
+        });
     },
 
     // Hours since anyone updated a machine that's down or in maintenance; null when it's fine
