@@ -8,7 +8,7 @@
  *  3. Fill in the Staff tab: one row per reason and person (someone under two reasons gets two rows).
  *     The reasons are what a guest picks from, in the order they first appear. Emails on the Backup tab
  *     get every guest notice; it can be empty. Only guests who pick "Other" are asked who they are visiting.
- *  4. Services > add "Gmail API". In appsscript.json set oauthScopes to spreadsheets.currentonly,
+ *  4. Services > add "Gmail API". In appsscript.json set oauthScopes to spreadsheets,
  *     script.scriptapp, gmail.send and userinfo.email, so the script can send mail but not read it.
  *  5. Deploy > New deployment > Web app, execute as Me, access Anyone. Put its /exec link in guest.html.
  * After changing this file, deploy a New version of the same deployment so the link stays the same.
