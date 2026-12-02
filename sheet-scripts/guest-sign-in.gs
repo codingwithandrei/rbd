@@ -142,13 +142,17 @@ function signIn_(req) {
       + `Entrance: ${found.entrance}\nReason: ${found.reason}\n${found.visiting ? `Visiting: ${found.visiting}\n` : ''}Phone: ${found.phone}\nTime: ${time_(found.signedIn)}\n\n`
       + (host ? `The guest asked for ${host.name}.`
         : `${entry.visiting ? 'The guest was not sure who to ask for. ' : ''}Everyone listed for ${entry.reason} gets this email.`);
-    const sent = people.filter(p => send_(p.email, subject_(found), body,
-      { label: 'Accept', link: `${APP_URL}?accept=${p.code}` }, found)).map(p => p.email);
+    people.forEach(p => {
+      p.sent = send_(p.email, subject_(found), body, { button: { label: 'Accept', link: `${APP_URL}?accept=${p.code}` }, id: p.messageId });
+    });
+    const sent = people.filter(p => p.sent).map(p => p.email);
     emailed = sent.length > 0;
     const failed = people.map(p => p.email).filter(address => sent.indexOf(address) === -1);
     const sheet = visitorsSheet_();
     const row = findVisit_(req.code).row;
     sheet.getRange(row, COL.emailed).setValue(sent.join(', '));
+    // Gmail's thread for each email, so the acceptance goes in the same one
+    sheet.getRange(row, COL.acceptCodes).setValue(asText_(people.map(p => `${p.code} ${p.email}${p.sent ? ' ' + p.sent.threadId : ''}`).join(', ')));
     if (!people.length) sheet.getRange(row, COL.notes).setValue('No one to email: fill in the Staff and Backup tabs');
     else sheet.getRange(row, COL.notes).setValue(failed.length ? 'Not emailed: ' + failed.join(', ') : '');
   }
@@ -176,11 +180,11 @@ function stillHere_(code) {
 
 // ---------------------------------------------------------------- Accepting a guest
 
-// The people emailed about a visit, each with the code in their own Accept link
+// The people emailed about a visit, each with the code in their own Accept link and their email's ID and thread
 function acceptCodes_(visit) {
-  return String(visit.acceptCodes || '').split(', ').filter(Boolean).map(pair => {
-    const [code, email] = pair.split(' ');
-    return { code: code, email: email };
+  return String(visit.acceptCodes || '').split(', ').filter(Boolean).map((entry, i) => {
+    const [code, email, threadId] = entry.split(' ');
+    return { code: code, email: email, threadId: threadId, messageId: `<guest-${visit.signedIn.getTime()}-${i}@rbd-weld.vercel.app>` };
   });
 }
 
@@ -227,7 +231,7 @@ function accept_(code) {
   if (taken) {
     const visit = taken.visit;
     const body = `${taken.you} has accepted ${visit.name} from ${visit.company} and is assigned to meet them at the ${visit.entrance.toLowerCase()}.`;
-    const failed = acceptCodes_(visit).filter(p => !send_(p.email, 'Re: ' + subject_(visit), body, null, visit)).map(p => p.email);
+    const failed = acceptCodes_(visit).filter(p => !send_(p.email, 'Re: ' + subject_(visit), body, { replyTo: p.messageId, threadId: p.threadId })).map(p => p.email);
     if (failed.length) {
       const now = findAccept_(code).visit;
       visitorsSheet_().getRange(now.row, COL.notes).setValue(asText_((now.notes ? now.notes + '; ' : '') + 'Acceptance not emailed: ' + failed.join(', ')));
@@ -327,22 +331,23 @@ function markSignedOut_(row, by) {
 }
 
 // One address per email, so a bad address can't stop the others. Sent as raw mail because only that can
-// set References, which is what keeps a visit's emails in one thread.
-function send_(to, subject, body, button, visit) {
+// set the headers and thread that keep a visit's emails together. Returns the sent message, or null.
+function send_(to, subject, body, options) {
   try {
+    const { button, id, replyTo, threadId } = options || {};
     const html = `<div style="font-family:Arial,sans-serif;font-size:15px">${escape_(body).replace(/\n/g, '<br>')}`
       + (button ? `<p style="margin:24px 0"><a href="${button.link}" style="background:#2563eb;color:#ffffff;padding:12px 28px;`
         + `border-radius:8px;text-decoration:none;font-weight:bold">${button.label}</a></p>` : '') + '</div>';
     const text = body + (button ? `\n\n${button.label}: ${button.link}` : '');
     const boundary = newCode_();
-    const thread = visit ? `<guest-${visit.signedIn.getTime()}@rbd-weld.vercel.app>` : '';
     const part = (type, content) => [`--${boundary}`, `Content-Type: ${type}; charset=UTF-8`, 'Content-Transfer-Encoding: base64', '',
       base64_(content).match(/.{1,76}/g).join('\r\n')];
     const mime = [
       `From: RBD Guest Check-in <${Session.getEffectiveUser().getEmail()}>`,
       `To: ${to}`,
       `Subject: ${encodeHeader_(subject)}`,
-      ...(thread ? [`In-Reply-To: ${thread}`, `References: ${thread}`] : []),
+      ...(id ? [`Message-ID: ${id}`] : []),
+      ...(replyTo ? [`In-Reply-To: ${replyTo}`, `References: ${replyTo}`] : []),
       'MIME-Version: 1.0',
       `Content-Type: multipart/alternative; boundary="${boundary}"`,
       '',
@@ -350,11 +355,12 @@ function send_(to, subject, body, button, visit) {
       ...part('text/html', html),
       `--${boundary}--`
     ].join('\r\n');
-    Gmail.Users.Messages.send({ raw: Utilities.base64EncodeWebSafe(mime) }, 'me');
-    return true;
+    const message = { raw: Utilities.base64EncodeWebSafe(mime) };
+    if (threadId) message.threadId = threadId;
+    return Gmail.Users.Messages.send(message, 'me');
   } catch (err) {
     console.error(err);
-    return false;
+    return null;
   }
 }
 
