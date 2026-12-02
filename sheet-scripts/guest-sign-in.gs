@@ -7,7 +7,7 @@
  *  2. Run "setup" and allow the permissions. It adds the tabs and the 5-minute check.
  *  3. Fill in the Staff tab: one row per reason and person (someone under two reasons gets two rows).
  *     The reasons are what a guest picks from, in the order they first appear. Emails on the Backup tab
- *     get every guest notice; it can be empty.
+ *     get every guest notice; it can be empty. Only guests who pick "Other" are asked who they are visiting.
  *  4. Deploy > New deployment > Web app, execute as Me, access Anyone. Put its /exec link in guest.html.
  * After changing this file, deploy a New version of the same deployment so the link stays the same.
  *
@@ -28,11 +28,13 @@ const VISITORS_SHEET = 'Visitors';
 const HEADINGS = {
   [STAFF_SHEET]: ['Reason', 'Name', 'Email'],
   [BACKUP_SHEET]: ['Email'],
-  [VISITORS_SHEET]: ['Signed in', 'Name', 'Company', 'Reason', 'Visiting', 'Guest email', 'Emailed',
+  [VISITORS_SHEET]: ['Signed in', 'Name', 'Company', 'Phone', 'Reason', 'Visiting', 'Guest email', 'Emailed',
     'Reminder time', 'Last said still here', 'Signed out', 'Signed out by', 'Notes', 'Visit code']
 };
-const COL = { signedIn: 1, name: 2, company: 3, reason: 4, visiting: 5, guestEmail: 6, emailed: 7,
-  reminded: 8, stillHere: 9, signedOut: 10, signedOutBy: 11, notes: 12, code: 13 };
+const COL = { signedIn: 1, name: 2, company: 3, phone: 4, reason: 5, visiting: 6, guestEmail: 7, emailed: 8,
+  reminded: 9, stillHere: 10, signedOut: 11, signedOutBy: 12, notes: 13, code: 14 };
+// The reason whose guests are asked who they are visiting
+const OTHER = 'Other';
 const NOT_SURE = 'Not sure / not listed';
 const REMIND_AFTER_MIN = 60;
 const SIGN_OUT_AFTER_MIN = 15;
@@ -48,21 +50,21 @@ function setup() {
     sheet.setFrozenRows(1);
   });
   // Signed in, Reminder time, Last said still here, Signed out: show the time as well as the date
-  ss.getSheetByName(VISITORS_SHEET).getRangeList(['A2:A', 'H2:J']).setNumberFormat('mmm d, yyyy h:mm am/pm');
+  ss.getSheetByName(VISITORS_SHEET).getRangeList(['A2:A', 'I2:K']).setNumberFormat('mmm d, yyyy h:mm am/pm');
   const hasTrigger = ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'checkVisits');
   if (!hasTrigger) ScriptApp.newTrigger('checkVisits').timeBased().everyMinutes(5).create();
 }
 
 // ---------------------------------------------------------------- From the guest page
 
-// The reasons a guest can pick, with the names under each. No emails.
+// The reasons a guest can pick, with the names under Other. No emails.
 function doGet() {
   try {
     const reasons = [];
     staff_().forEach(s => {
       let entry = reasons.find(r => r.reason === s.reason);
       if (!entry) reasons.push(entry = { reason: s.reason, hosts: [] });
-      entry.hosts.push(s.name);
+      if (s.reason === OTHER) entry.hosts.push(s.name);
     });
     return json_({ ok: true, reasons: reasons, notSure: NOT_SURE });
   } catch (err) {
@@ -92,16 +94,19 @@ function signIn_(req) {
   const entry = {
     name: clean_(req.name, 80),
     company: clean_(req.company, 80),
+    phone: clean_(req.phone, 30),
     reason: clean_(req.reason, 200),
     visiting: clean_(req.visiting, 80),
     email: clean_(req.email, 120)
   };
-  if (!entry.name || !entry.company || !entry.reason || !entry.visiting) throw userError_('Please fill in every box.');
+  if (!entry.name || !entry.company || !entry.phone || !entry.reason) throw userError_('Please fill in every box.');
+  if (entry.phone.replace(/\D/g, '').length < 7) throw userError_('Check your phone number.');
   if (entry.email && !/^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/.test(entry.email)) throw userError_('Check your email address.');
   const group = staff_().filter(s => s.reason === entry.reason);
   if (!group.length) throw userError_('Pick a reason for your visit from the list.');
+  if (entry.reason !== OTHER) entry.visiting = '';
   const host = group.find(s => s.name === entry.visiting);
-  if (!host && entry.visiting !== NOT_SURE) throw userError_('Pick who you are visiting from the list.');
+  if (entry.reason === OTHER && !host && entry.visiting !== NOT_SURE) throw userError_('Pick who you are visiting from the list.');
 
   // Sending the same visit twice (a retry on bad signal) doesn't add it twice
   const found = withLock_(() => {
@@ -113,7 +118,7 @@ function signIn_(req) {
     const sheet = visitorsSheet_();
     const row = sheet.getLastRow() + 1;
     sheet.getRange(row, 1, 1, HEADINGS[VISITORS_SHEET].length).setValues([[now, asText_(entry.name), asText_(entry.company),
-      asText_(entry.reason), asText_(entry.visiting), asText_(entry.email), '', '', '', '', '', '', asText_(req.code)]]);
+      asText_(entry.phone), asText_(entry.reason), asText_(entry.visiting), asText_(entry.email), '', '', '', '', '', '', asText_(req.code)]]);
     SpreadsheetApp.flush();
     return findVisit_(req.code);
   });
@@ -122,9 +127,9 @@ function signIn_(req) {
   if (!emailed) {
     const to = [...new Set(group.map(s => s.email).concat(backups_()).map(a => a.toLowerCase()))];
     const body = `${found.name} from ${found.company} has signed in at the entrance.\n\n`
-      + `Visiting: ${found.visiting}\nReason: ${found.reason}\nTime: ${time_(found.signedIn)}\n\n`
+      + `Reason: ${found.reason}\n${found.visiting ? `Visiting: ${found.visiting}\n` : ''}Phone: ${found.phone}\nTime: ${time_(found.signedIn)}\n\n`
       + (host ? `Everyone listed for ${entry.reason} gets this email, in case ${host.name} is away.`
-        : `The guest was not sure who to ask for. Everyone listed for ${entry.reason} gets this email.`);
+        : `${entry.visiting ? 'The guest was not sure who to ask for. ' : ''}Everyone listed for ${entry.reason} gets this email.`);
     const sent = to.filter(address => send_(address, `Guest at the entrance: ${found.name} (${found.company})`, body));
     emailed = sent.length > 0;
     const failed = to.filter(address => sent.indexOf(address) === -1);

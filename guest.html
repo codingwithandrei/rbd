@@ -32,12 +32,16 @@
                         <input type="text" id="guestCompany" class="form-input" maxlength="80" autocomplete="organization" required>
                     </div>
                     <div class="form-group">
+                        <label for="guestPhone" class="form-label">Your phone number</label>
+                        <input type="tel" id="guestPhone" class="form-input" maxlength="30" autocomplete="tel" required>
+                    </div>
+                    <div class="form-group">
                         <label for="guestReason" class="form-label">Reason for visit</label>
                         <select id="guestReason" class="form-input" required></select>
                     </div>
-                    <div class="form-group">
+                    <div class="form-group" id="guestHostGroup" style="display: none;">
                         <label for="guestHost" class="form-label">Who are you visiting?</label>
-                        <select id="guestHost" class="form-input" required></select>
+                        <select id="guestHost" class="form-input"></select>
                     </div>
                     <div class="form-group">
                         <label for="guestEmail" class="form-label">Your email (optional)</label>
@@ -141,15 +145,17 @@
             show('signOutBtn');
         }
 
-        // The reasons, the people under each, and the "not sure" choice, from the sheet
+        // The reasons, the people to choose from (only under Other), and the "not sure" choice, from the sheet
         let list = { reasons: [], notSure: '' };
 
-        // Only the chosen reason's people
+        // Only a reason with people to choose from asks who the guest is visiting
         function showHosts() {
             const chosen = list.reasons.find(r => r.reason === el('guestReason').value);
-            el('guestHost').disabled = !chosen;
-            el('guestHost').replaceChildren(new Option(chosen ? 'Choose a name' : 'Choose a reason first', ''),
-                ...(chosen ? [...chosen.hosts, list.notSure].map(name => new Option(name, name)) : []));
+            const ask = !!chosen && chosen.hosts.length > 0;
+            el('guestHostGroup').style.display = ask ? 'block' : 'none';
+            el('guestHost').required = ask;
+            el('guestHost').replaceChildren(new Option('Choose a name', ''),
+                ...(ask ? [...chosen.hosts, list.notSure].map(name => new Option(name, name)) : []));
         }
         el('guestReason').addEventListener('change', showHosts);
 
@@ -177,6 +183,7 @@
                     code: pendingCode,
                     name: el('guestName').value,
                     company: el('guestCompany').value,
+                    phone: el('guestPhone').value,
                     reason: el('guestReason').value,
                     visiting: el('guestHost').value,
                     email: el('guestEmail').value
