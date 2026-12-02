@@ -11,7 +11,8 @@
  *  4. Deploy > New deployment > Web app, execute as Me, access Anyone. Put its /exec link in guest.html.
  * After changing this file, deploy a New version of the same deployment so the link stays the same.
  *
- * Each sign-in adds a row to Visitors and emails everyone listed for that reason plus everyone on Backup.
+ * Each sign-in adds a row to Visitors and emails everyone listed for that reason, or only
+ * the person picked under Other, plus everyone on Backup.
  * After an hour the guest is emailed a reminder with a link to sign out or say they are still here (which
  * starts another hour). 15 minutes after an unanswered reminder they are signed out automatically
  * ("Signed out by" says Automatic, so it isn't proof that they left).
@@ -125,10 +126,10 @@ function signIn_(req) {
 
   let emailed = !!found.emailed;
   if (!emailed) {
-    const to = [...new Set(group.map(s => s.email).concat(backups_()).map(a => a.toLowerCase()))];
+    const to = [...new Set((host ? [host] : group).map(s => s.email).concat(backups_()).map(a => a.toLowerCase()))];
     const body = `${found.name} from ${found.company} has signed in at the entrance.\n\n`
       + `Reason: ${found.reason}\n${found.visiting ? `Visiting: ${found.visiting}\n` : ''}Phone: ${found.phone}\nTime: ${time_(found.signedIn)}\n\n`
-      + (host ? `Everyone listed for ${entry.reason} gets this email, in case ${host.name} is away.`
+      + (host ? `The guest asked for ${host.name}.`
         : `${entry.visiting ? 'The guest was not sure who to ask for. ' : ''}Everyone listed for ${entry.reason} gets this email.`);
     const sent = to.filter(address => send_(address, `Guest at the entrance: ${found.name} (${found.company})`, body));
     emailed = sent.length > 0;
