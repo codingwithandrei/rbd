@@ -46,6 +46,8 @@ function setup() {
     sheet.getRange(1, 1, 1, HEADINGS[name].length).setValues([HEADINGS[name]]).setFontWeight('bold');
     sheet.setFrozenRows(1);
   });
+  // Signed in, Reminder time, Last said still here, Signed out: show the time as well as the date
+  ss.getSheetByName(VISITORS_SHEET).getRangeList(['A2:A', 'H2:J']).setNumberFormat('mmm d, yyyy h:mm am/pm');
   const hasTrigger = ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'checkVisits');
   if (!hasTrigger) ScriptApp.newTrigger('checkVisits').timeBased().everyMinutes(5).create();
 }
