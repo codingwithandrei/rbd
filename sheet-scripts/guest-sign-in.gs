@@ -143,7 +143,7 @@ function signIn_(req) {
       + (host ? `The guest asked for ${host.name}.`
         : `${entry.visiting ? 'The guest was not sure who to ask for. ' : ''}Everyone listed for ${entry.reason} gets this email.`);
     people.forEach(p => {
-      p.sent = send_(p.email, subject_(found), body, { button: { label: 'Accept', link: `${APP_URL}?accept=${p.code}` }, id: p.messageId });
+      p.sent = send_(p.email, subject_(found), body, { button: { label: 'Accept', link: `${APP_URL}?accept=${p.code}` }, reference: p.reference });
     });
     const sent = people.filter(p => p.sent).map(p => p.email);
     emailed = sent.length > 0;
@@ -180,11 +180,11 @@ function stillHere_(code) {
 
 // ---------------------------------------------------------------- Accepting a guest
 
-// The people emailed about a visit, each with the code in their own Accept link and their email's ID and thread
+// The people emailed about a visit, each with the code in their own Accept link and what keeps their emails in one thread
 function acceptCodes_(visit) {
   return String(visit.acceptCodes || '').split(', ').filter(Boolean).map((entry, i) => {
     const [code, email, threadId] = entry.split(' ');
-    return { code: code, email: email, threadId: threadId, messageId: `<guest-${visit.signedIn.getTime()}-${i}@rbd-weld.vercel.app>` };
+    return { code: code, email: email, threadId: threadId, reference: `<guest-${visit.signedIn.getTime()}-${i}@rbd-weld.vercel.app>` };
   });
 }
 
@@ -231,7 +231,7 @@ function accept_(code) {
   if (taken) {
     const visit = taken.visit;
     const body = `${taken.you} has accepted ${visit.name} from ${visit.company} and is assigned to meet them at the ${visit.entrance.toLowerCase()}.`;
-    const failed = acceptCodes_(visit).filter(p => !send_(p.email, 'Re: ' + subject_(visit), body, { replyTo: p.messageId, threadId: p.threadId })).map(p => p.email);
+    const failed = acceptCodes_(visit).filter(p => !send_(p.email, 'Re: ' + subject_(visit), body, { reference: p.reference, threadId: p.threadId })).map(p => p.email);
     if (failed.length) {
       const now = findAccept_(code).visit;
       visitorsSheet_().getRange(now.row, COL.notes).setValue(asText_((now.notes ? now.notes + '; ' : '') + 'Acceptance not emailed: ' + failed.join(', ')));
@@ -334,7 +334,7 @@ function markSignedOut_(row, by) {
 // set the headers and thread that keep a visit's emails together. Returns the sent message, or null.
 function send_(to, subject, body, options) {
   try {
-    const { button, id, replyTo, threadId } = options || {};
+    const { button, reference, threadId } = options || {};
     const html = `<div style="font-family:Arial,sans-serif;font-size:15px">${escape_(body).replace(/\n/g, '<br>')}`
       + (button ? `<p style="margin:24px 0"><a href="${button.link}" style="background:#2563eb;color:#ffffff;padding:12px 28px;`
         + `border-radius:8px;text-decoration:none;font-weight:bold">${button.label}</a></p>` : '') + '</div>';
@@ -346,8 +346,8 @@ function send_(to, subject, body, options) {
       `From: RBD Guest Check-in <${Session.getEffectiveUser().getEmail()}>`,
       `To: ${to}`,
       `Subject: ${encodeHeader_(subject)}`,
-      ...(id ? [`Message-ID: ${id}`] : []),
-      ...(replyTo ? [`In-Reply-To: ${replyTo}`, `References: ${replyTo}`] : []),
+      // Gmail replaces our Message-ID, so both emails point to the same made-up one
+      ...(reference ? [`In-Reply-To: ${reference}`, `References: ${reference}`] : []),
       'MIME-Version: 1.0',
       `Content-Type: multipart/alternative; boundary="${boundary}"`,
       '',
