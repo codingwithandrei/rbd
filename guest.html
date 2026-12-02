@@ -51,6 +51,7 @@
                     <button type="submit" id="signInBtn" class="btn btn-primary btn-block">Sign in</button>
                 </form>
 
+                <a id="callBtn" href="tel:+17146304391" class="btn btn-yellow btn-block" style="display: none; margin-top: 24px; text-align: center;">Call us: 714-630-4391</a>
                 <button type="button" id="stillHereBtn" class="btn btn-secondary btn-block" style="display: none; margin-top: 24px;">I'm still here</button>
                 <button type="button" id="signOutBtn" class="btn btn-primary btn-block" style="display: none; margin-top: 24px;">Sign out</button>
                 <button type="button" id="againBtn" class="btn btn-secondary btn-block" style="display: none; margin-top: 24px;">Sign in again</button>
@@ -115,7 +116,7 @@
         }
 
         function show(...ids) {
-            ['guestForm', 'stillHereBtn', 'signOutBtn', 'againBtn'].forEach(id => {
+            ['guestForm', 'callBtn', 'stillHereBtn', 'signOutBtn', 'againBtn'].forEach(id => {
                 el(id).style.display = ids.includes(id) ? 'block' : 'none';
             });
         }
@@ -136,13 +137,13 @@
             }
             if (emailed === false) {
                 showMessage('error', 'Signed in, but no one was emailed',
-                    `You are signed in, ${visit.name}, but the email did not send. Please call the person you are visiting.`);
+                    `You are signed in, ${visit.name}, but the email did not send. Please call us.`);
             } else {
                 showMessage('success', `You are signed in, ${visit.name}`,
-                    emailed ? `Our team has been emailed that you are here. Please wait here and someone will come to meet you.`
+                    emailed ? `Our team has been emailed that you are here. Please wait here and someone will come to meet you, or call us.`
                         : `Signed in at ${visit.signedIn}. Please sign out when you leave.`);
             }
-            show('signOutBtn');
+            show('callBtn', 'signOutBtn');
         }
 
         // The reasons, the people to choose from (only under Other), and the "not sure" choice, from the sheet
@@ -168,8 +169,8 @@
                 el('guestMessage').replaceChildren();
                 show('guestForm');
             } catch (error) {
-                showMessage('error', 'Sign-in is not available', `${error.message} You can also call the person you are visiting.`);
-                show();
+                showMessage('error', 'Sign-in is not available', `${error.message} You can also call us.`);
+                show('callBtn');
             }
         }
 
