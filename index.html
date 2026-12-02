@@ -9,7 +9,7 @@
     <link rel="manifest" href="manifest.json">
     <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-    <script src="pwa.js?v=20261201"></script>
+    <script src="pwa.js?v=20261202"></script>
     <link rel="stylesheet" href="styles.css?v=20261130b">
 </head>
 <body>
@@ -31,11 +31,20 @@
                 📷 Scan a label or QR
             </button>
 
-            <!-- Shown by pwa.js only when Chrome offers to install the app; hidden once installed -->
+            <!-- Shown by pwa.js when Chrome offers to install the app, and on iPhones (which get the steps); hidden once installed -->
             <button type="button" id="installAppButton" class="btn btn-secondary" onclick="RBDInstallApp()"
                 style="margin: -8px auto 24px; display: none;">
                 📲 Install app on this phone
             </button>
+            <div id="installSteps" style="display: none; max-width: 420px; margin: -8px auto 24px; padding: 16px; border-radius: 8px; background: var(--gray-100); color: var(--gray-800);">
+                <strong>Install on iPhone or iPad</strong>
+                <ol style="margin: 8px 0 0 20px;">
+                    <li>Open this page in Safari.</li>
+                    <li>Tap the Share button (the square with an arrow). If you don't see it, tap the &hellip; menu first.</li>
+                    <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
+                    <li>Tap <strong>Add</strong>, then open RBD from the home screen and sign in.</li>
+                </ol>
+            </div>
 
             <div class="options-grid">
                 <div class="option-card" onclick="navigateTo('generate-qr.html')">
