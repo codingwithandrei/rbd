@@ -22,6 +22,20 @@
             <div class="form-container">
                 <div id="guestMessage"><p style="text-align: center; color: var(--gray-600);">Loading…</p></div>
 
+                <!-- The visitor part of SOP-GEN-003, read before the form opens -->
+                <div id="guestPolicy" style="display: none;">
+                    <h2 style="margin-bottom: 8px;">Visitor policy</h2>
+                    <p style="margin-bottom: 16px;">Please read this before you sign in. We document all visitors so we know who is on site and to meet Food Defense and audit requirements.</p>
+                    <h3>Signing in</h3>
+                    <p style="margin-bottom: 16px;">Sign in accurately. The Front Desk will give you a numbered visitor badge and page your host to escort you.</p>
+                    <h3>During your visit</h3>
+                    <p style="margin-bottom: 16px;">Wear your badge and stay in authorized areas. Your host is responsible for escorting you.</p>
+                    <h3>When you leave</h3>
+                    <p style="margin-bottom: 16px;">Sign out and return your badge to the Front Desk.</p>
+                    <p style="color: var(--gray-600); font-size: 0.9rem;">From SOP-GEN-003: Visitor and Contractor Policy</p>
+                    <button type="button" id="policyBtn" class="btn btn-primary btn-block" style="margin-top: 24px;">I have read this, continue</button>
+                </div>
+
                 <form id="guestForm" style="display: none;">
                     <div class="form-group">
                         <label for="guestName" class="form-label">Your name</label>
@@ -116,7 +130,7 @@
         }
 
         function show(...ids) {
-            ['guestForm', 'callBtn', 'stillHereBtn', 'signOutBtn', 'againBtn'].forEach(id => {
+            ['guestPolicy', 'guestForm', 'callBtn', 'stillHereBtn', 'signOutBtn', 'againBtn'].forEach(id => {
                 el(id).style.display = ids.includes(id) ? 'block' : 'none';
             });
         }
@@ -167,12 +181,17 @@
                     ...list.reasons.map(r => new Option(r.reason, r.reason)));
                 showHosts();
                 el('guestMessage').replaceChildren();
-                show('guestForm');
+                show('guestPolicy');
             } catch (error) {
                 showMessage('error', 'Sign-in is not available', `${error.message} You can also call us.`);
                 show('callBtn');
             }
         }
+
+        el('policyBtn').addEventListener('click', () => {
+            show('guestForm');
+            window.scrollTo(0, 0);
+        });
 
         el('guestForm').addEventListener('submit', async event => {
             event.preventDefault();
