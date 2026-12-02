@@ -47,6 +47,7 @@
                     <button type="submit" id="signInBtn" class="btn btn-primary btn-block">Sign in</button>
                 </form>
 
+                <button type="button" id="stillHereBtn" class="btn btn-secondary btn-block" style="display: none; margin-top: 24px;">I'm still here</button>
                 <button type="button" id="signOutBtn" class="btn btn-primary btn-block" style="display: none; margin-top: 24px;">Sign out</button>
                 <button type="button" id="againBtn" class="btn btn-secondary btn-block" style="display: none; margin-top: 24px;">Sign in again</button>
             </div>
@@ -110,7 +111,7 @@
         }
 
         function show(...ids) {
-            ['guestForm', 'signOutBtn', 'againBtn'].forEach(id => {
+            ['guestForm', 'stillHereBtn', 'signOutBtn', 'againBtn'].forEach(id => {
                 el(id).style.display = ids.includes(id) ? 'block' : 'none';
             });
         }
@@ -121,6 +122,12 @@
                 showMessage(visit.automatic ? 'info' : 'success', 'You are signed out',
                     `${visit.automatic ? 'You were signed out automatically' : 'You signed out'} at ${visit.signedOut}. Thank you for visiting.`);
                 show('againBtn');
+                return;
+            }
+            if (visit.reminded) {
+                showMessage('info', `Are you still here, ${visit.name}?`,
+                    `Tap "I'm still here" to stay signed in, or sign out if you have left. Otherwise you will be signed out automatically.`);
+                show('stillHereBtn', 'signOutBtn');
                 return;
             }
             if (emailed === false) {
@@ -180,6 +187,16 @@
                 showMessage('error', 'Not signed out', error.message);
             }
             el('signOutBtn').disabled = false;
+        });
+
+        el('stillHereBtn').addEventListener('click', async () => {
+            el('stillHereBtn').disabled = true;
+            try {
+                showVisit((await call({ action: 'stillHere', code: currentCode })).visit);
+            } catch (error) {
+                showMessage('error', 'Not saved', error.message);
+            }
+            el('stillHereBtn').disabled = false;
         });
 
         el('againBtn').addEventListener('click', () => {

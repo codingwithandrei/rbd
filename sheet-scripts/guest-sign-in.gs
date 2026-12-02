@@ -11,8 +11,9 @@
  * After changing this file, deploy a New version of the same deployment so the link stays the same.
  *
  * Each sign-in adds a row to Visitors and emails the person being visited plus everyone on Backup.
- * After an hour the guest is emailed a reminder with a sign-out link, and 15 minutes after that they are
- * signed out automatically ("Signed out by" says Automatic, so it isn't proof that they left).
+ * After an hour the guest is emailed a reminder with a link to sign out or say they are still here (which
+ * starts another hour). 15 minutes after an unanswered reminder they are signed out automatically
+ * ("Signed out by" says Automatic, so it isn't proof that they left).
  * Keep the Visitors columns in this order.
  *
  * The web app is open to anyone with the link, so it never returns staff emails, guests are only emailed
@@ -27,10 +28,10 @@ const HEADINGS = {
   [STAFF_SHEET]: ['Name', 'Email'],
   [BACKUP_SHEET]: ['Email'],
   [VISITORS_SHEET]: ['Signed in', 'Name', 'Company', 'Reason', 'Visiting', 'Guest email', 'Emailed',
-    'Reminder time', 'Signed out', 'Signed out by', 'Notes', 'Visit code']
+    'Reminder time', 'Last said still here', 'Signed out', 'Signed out by', 'Notes', 'Visit code']
 };
 const COL = { signedIn: 1, name: 2, company: 3, reason: 4, visiting: 5, guestEmail: 6, emailed: 7,
-  reminded: 8, signedOut: 9, signedOutBy: 10, notes: 11, code: 12 };
+  reminded: 8, stillHere: 9, signedOut: 10, signedOutBy: 11, notes: 12, code: 13 };
 const NOT_SURE = 'Not sure / not listed';
 const REMIND_AFTER_MIN = 60;
 const SIGN_OUT_AFTER_MIN = 15;
@@ -68,6 +69,7 @@ function doPost(e) {
     if (!/^[0-9a-f]{32}$/.test(String(req.code || ''))) throw userError_('This visit link is not valid.');
     if (req.action === 'signIn') result = signIn_(req);
     else if (req.action === 'signOut') result = withLock_(() => signOut_(req.code));
+    else if (req.action === 'stillHere') result = withLock_(() => stillHere_(req.code));
     else if (req.action === 'status') result = { ok: true, visit: status_(req.code) };
     else throw userError_('Unknown request.');
   } catch (err) {
@@ -100,7 +102,7 @@ function signIn_(req) {
     const sheet = visitorsSheet_();
     const row = sheet.getLastRow() + 1;
     sheet.getRange(row, 1, 1, HEADINGS[VISITORS_SHEET].length).setValues([[now, asText_(entry.name), asText_(entry.company),
-      asText_(entry.reason), asText_(entry.visiting), asText_(entry.email), '', '', '', '', '', asText_(req.code)]]);
+      asText_(entry.reason), asText_(entry.visiting), asText_(entry.email), '', '', '', '', '', '', asText_(req.code)]]);
     SpreadsheetApp.flush();
     return findVisit_(req.code);
   });
@@ -133,6 +135,17 @@ function signOut_(code) {
   return { ok: true, visit: status_(code) };
 }
 
+// The guest answered the reminder: the hour starts again. Too late once they are signed out.
+function stillHere_(code) {
+  const visit = findVisit_(code);
+  if (!visit) throw userError_('This visit was not found.');
+  if (!visit.signedOut) {
+    visitorsSheet_().getRange(visit.row, COL.reminded, 1, 2).setValues([['', new Date()]]);
+    SpreadsheetApp.flush();
+  }
+  return { ok: true, visit: status_(code) };
+}
+
 // What the guest's own page shows; the visit code is what lets them see it
 function status_(code) {
   const visit = findVisit_(code);
@@ -141,6 +154,7 @@ function status_(code) {
     name: visit.name,
     visiting: visit.visiting,
     signedIn: time_(visit.signedIn),
+    reminded: !!visit.reminded,
     signedOut: visit.signedOut ? time_(visit.signedOut) : '',
     automatic: visit.signedOutBy === 'Automatic'
   };
@@ -155,7 +169,7 @@ function checkVisits() {
     const sheet = visitorsSheet_();
     visits_().filter(v => !v.signedOut).forEach(v => {
       if (!v.reminded) {
-        if (now - v.signedIn < REMIND_AFTER_MIN * 60000) return;
+        if (now - (v.stillHere || v.signedIn) < REMIND_AFTER_MIN * 60000) return;
         sheet.getRange(v.row, COL.reminded).setValue(now);
         if (v.guestEmail) due.push(v);
       } else if (now - v.reminded >= SIGN_OUT_AFTER_MIN * 60000) {
@@ -166,10 +180,10 @@ function checkVisits() {
     return due;
   });
   reminders.forEach(v => {
-    const sent = send_(v.guestEmail, 'Please sign out of RBD Packaging',
-      'You signed in as a guest at RBD Packaging about an hour ago.\n\n'
-      + `If you have left, please sign out here:\n${APP_URL}?visit=${v.code}\n\n`
-      + `If you do not sign out in the next ${SIGN_OUT_AFTER_MIN} minutes, you will be signed out automatically.`);
+    const sent = send_(v.guestEmail, 'Are you still at RBD Packaging?',
+      'You are signed in as a guest at RBD Packaging.\n\n'
+      + `Please open this link to sign out, or to tell us you are still here:\n${APP_URL}?visit=${v.code}\n\n`
+      + `If you do not answer in the next ${SIGN_OUT_AFTER_MIN} minutes, you will be signed out automatically.`);
     if (!sent) visitorsSheet_().getRange(v.row, COL.notes).setValue(asText_((v.notes ? v.notes + '; ' : '') + 'Reminder email not sent'));
   });
 }
