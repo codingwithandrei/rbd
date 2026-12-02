@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex">
+    <title>Guest Sign-in Door Sign - RBD App</title>
+    <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <style>
+        body { font-family: Arial, sans-serif; text-align: center; color: #111; background: #fff; margin: 0; padding: 48px 24px; }
+        img.logo { width: 200px; height: auto; }
+        h1 { font-size: 56px; margin: 32px 0 12px; }
+        p { font-size: 26px; margin: 0 0 12px; }
+        #qr { display: inline-block; margin: 32px 0; }
+        #qr img, #qr canvas { width: 380px; max-width: 80vw; height: auto; }
+        button { font-size: 18px; padding: 12px 28px; cursor: pointer; }
+        @media print { button { display: none; } body { padding: 24px; } }
+    </style>
+</head>
+<body>
+    <img class="logo" src="rbd-logo.png.png" alt="RBD Packaging">
+    <h1>Visitors</h1>
+    <p>Scan with your phone camera to sign in.</p>
+    <p>We will let the person you are visiting know you are here.</p>
+    <div id="qr"></div>
+    <p>Please scan again to sign out when you leave.</p>
+    <button type="button" onclick="window.print()">Print</button>
+    <script>
+        new QRCode(document.getElementById('qr'), {
+            text: 'https://rbd-weld.vercel.app/guest',
+            width: 760,
+            height: 760,
+            correctLevel: QRCode.CorrectLevel.M
+        });
+    </script>
+</body>
+</html>

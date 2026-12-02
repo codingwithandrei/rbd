@@ -1,0 +1,258 @@
+/**
+ * Guest sign-in for the RBD app (rbd-weld.vercel.app/guest). This file is the copy kept for reference;
+ * it runs inside a Google Sheet (Extensions > Apps Script) owned by the app's admin.
+ *
+ * Setup, once:
+ *  1. Make a new Google Sheet, open Extensions > Apps Script, paste this file in and save.
+ *  2. Run "setup" and allow the permissions. It adds the tabs and the 5-minute check.
+ *  3. Fill in the Staff tab (name and email of everyone a guest can pick) and the Backup tab
+ *     (emails that get every guest notice).
+ *  4. Deploy > New deployment > Web app, execute as Me, access Anyone. Put its /exec link in guest.html.
+ * After changing this file, deploy a New version of the same deployment so the link stays the same.
+ *
+ * Each sign-in adds a row to Visitors and emails the person being visited plus everyone on Backup.
+ * After an hour the guest is emailed a reminder with a sign-out link, and 15 minutes after that they are
+ * signed out automatically ("Signed out by" says Automatic, so it isn't proof that they left).
+ * Keep the Visitors columns in this order.
+ *
+ * The web app is open to anyone with the link, so it never returns staff emails, guests are only emailed
+ * fixed wording, and sign-ins are capped.
+ */
+
+const APP_URL = 'https://rbd-weld.vercel.app/guest';
+const STAFF_SHEET = 'Staff';
+const BACKUP_SHEET = 'Backup';
+const VISITORS_SHEET = 'Visitors';
+const HEADINGS = {
+  [STAFF_SHEET]: ['Name', 'Email'],
+  [BACKUP_SHEET]: ['Email'],
+  [VISITORS_SHEET]: ['Signed in', 'Name', 'Company', 'Reason', 'Visiting', 'Guest email', 'Emailed',
+    'Reminder time', 'Signed out', 'Signed out by', 'Notes', 'Visit code']
+};
+const COL = { signedIn: 1, name: 2, company: 3, reason: 4, visiting: 5, guestEmail: 6, emailed: 7,
+  reminded: 8, signedOut: 9, signedOutBy: 10, notes: 11, code: 12 };
+const NOT_SURE = 'Not sure / not listed';
+const REMIND_AFTER_MIN = 60;
+const SIGN_OUT_AFTER_MIN = 15;
+// Most sign-ins accepted in 10 minutes, so the page can't be used to flood inboxes
+const MAX_PER_10_MIN = 15;
+
+function setup() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  Object.keys(HEADINGS).forEach(name => {
+    if (ss.getSheetByName(name)) return;
+    const sheet = ss.insertSheet(name);
+    sheet.getRange(1, 1, 1, HEADINGS[name].length).setValues([HEADINGS[name]]).setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  });
+  const hasTrigger = ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'checkVisits');
+  if (!hasTrigger) ScriptApp.newTrigger('checkVisits').timeBased().everyMinutes(5).create();
+}
+
+// ---------------------------------------------------------------- From the guest page
+
+// The names a guest can pick. No emails.
+function doGet() {
+  try {
+    return json_({ ok: true, hosts: staff_().map(s => s.name), notSure: NOT_SURE });
+  } catch (err) {
+    console.error(err);
+    return json_({ ok: false, error: 'The staff list could not be loaded.' });
+  }
+}
+
+function doPost(e) {
+  let result;
+  try {
+    const req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    if (!/^[0-9a-f]{32}$/.test(String(req.code || ''))) throw userError_('This visit link is not valid.');
+    if (req.action === 'signIn') result = signIn_(req);
+    else if (req.action === 'signOut') result = withLock_(() => signOut_(req.code));
+    else if (req.action === 'status') result = { ok: true, visit: status_(req.code) };
+    else throw userError_('Unknown request.');
+  } catch (err) {
+    console.error(err);
+    result = { ok: false, error: err.forUser ? err.message : 'Something went wrong. Please try again.' };
+  }
+  return json_(result);
+}
+
+function signIn_(req) {
+  const entry = {
+    name: clean_(req.name, 80),
+    company: clean_(req.company, 80),
+    reason: clean_(req.reason, 200),
+    visiting: clean_(req.visiting, 80),
+    email: clean_(req.email, 120)
+  };
+  if (!entry.name || !entry.company || !entry.reason || !entry.visiting) throw userError_('Please fill in every box.');
+  if (entry.email && !/^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/.test(entry.email)) throw userError_('Check your email address.');
+  const host = staff_().find(s => s.name === entry.visiting);
+  if (!host && entry.visiting !== NOT_SURE) throw userError_('Pick who you are visiting from the list.');
+
+  // Sending the same visit twice (a retry on bad signal) doesn't add it twice
+  const found = withLock_(() => {
+    const existing = findVisit_(req.code);
+    if (existing) return existing;
+    const now = new Date();
+    const recent = visits_().filter(v => now - v.signedIn < 10 * 60000).length;
+    if (recent >= MAX_PER_10_MIN) throw userError_('Too many sign-ins right now. Please call the person you are visiting.');
+    const sheet = visitorsSheet_();
+    const row = sheet.getLastRow() + 1;
+    sheet.getRange(row, 1, 1, HEADINGS[VISITORS_SHEET].length).setValues([[now, asText_(entry.name), asText_(entry.company),
+      asText_(entry.reason), asText_(entry.visiting), asText_(entry.email), '', '', '', '', '', asText_(req.code)]]);
+    SpreadsheetApp.flush();
+    return findVisit_(req.code);
+  });
+
+  let emailed = !!found.emailed;
+  if (!emailed) {
+    const backups = backups_();
+    const to = [...new Set((host ? [host.email] : []).concat(backups).map(a => a.toLowerCase()))];
+    const body = `${found.name} from ${found.company} has signed in at the entrance.\n\n`
+      + `Visiting: ${found.visiting}\nReason: ${found.reason}\nTime: ${time_(found.signedIn)}\n\n`
+      + (host ? `If you are not ${host.name}, you are getting this as a backup in case they are away.`
+        : 'The guest was not sure who to ask for. Please meet them at the entrance.');
+    const sent = to.filter(address => send_(address, `Guest at the entrance: ${found.name} (${found.company})`, body));
+    emailed = sent.length > 0;
+    const failed = to.filter(address => sent.indexOf(address) === -1);
+    const sheet = visitorsSheet_();
+    const row = findVisit_(req.code).row;
+    sheet.getRange(row, COL.emailed).setValue(sent.join(', '));
+    if (!to.length) sheet.getRange(row, COL.notes).setValue('No one to email: fill in the Staff and Backup tabs');
+    else sheet.getRange(row, COL.notes).setValue(failed.length ? 'Not emailed: ' + failed.join(', ') : '');
+  }
+  return { ok: true, emailed: emailed, visit: status_(req.code) };
+}
+
+function signOut_(code) {
+  const visit = findVisit_(code);
+  if (!visit) throw userError_('This visit was not found.');
+  if (!visit.signedOut) markSignedOut_(visit.row, 'Guest');
+  SpreadsheetApp.flush();
+  return { ok: true, visit: status_(code) };
+}
+
+// What the guest's own page shows; the visit code is what lets them see it
+function status_(code) {
+  const visit = findVisit_(code);
+  if (!visit) return null;
+  return {
+    name: visit.name,
+    visiting: visit.visiting,
+    signedIn: time_(visit.signedIn),
+    signedOut: visit.signedOut ? time_(visit.signedOut) : '',
+    automatic: visit.signedOutBy === 'Automatic'
+  };
+}
+
+// ---------------------------------------------------------------- Every 5 minutes
+
+function checkVisits() {
+  const reminders = withLock_(() => {
+    const due = [];
+    const now = new Date();
+    const sheet = visitorsSheet_();
+    visits_().filter(v => !v.signedOut).forEach(v => {
+      if (!v.reminded) {
+        if (now - v.signedIn < REMIND_AFTER_MIN * 60000) return;
+        sheet.getRange(v.row, COL.reminded).setValue(now);
+        if (v.guestEmail) due.push(v);
+      } else if (now - v.reminded >= SIGN_OUT_AFTER_MIN * 60000) {
+        markSignedOut_(v.row, 'Automatic');
+      }
+    });
+    SpreadsheetApp.flush();
+    return due;
+  });
+  reminders.forEach(v => {
+    const sent = send_(v.guestEmail, 'Please sign out of RBD Packaging',
+      'You signed in as a guest at RBD Packaging about an hour ago.\n\n'
+      + `If you have left, please sign out here:\n${APP_URL}?visit=${v.code}\n\n`
+      + `If you do not sign out in the next ${SIGN_OUT_AFTER_MIN} minutes, you will be signed out automatically.`);
+    if (!sent) visitorsSheet_().getRange(v.row, COL.notes).setValue(asText_((v.notes ? v.notes + '; ' : '') + 'Reminder email not sent'));
+  });
+}
+
+// ---------------------------------------------------------------- Helpers
+
+function visitorsSheet_() {
+  return SpreadsheetApp.getActiveSpreadsheet().getSheetByName(VISITORS_SHEET);
+}
+
+function rows_(name, columns) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
+  const last = sheet.getLastRow();
+  return last < 2 ? [] : sheet.getRange(2, 1, last - 1, columns).getValues();
+}
+
+function staff_() {
+  return rows_(STAFF_SHEET, 2)
+    .map(r => ({ name: clean_(r[0], 80), email: clean_(r[1], 120) }))
+    .filter(s => s.name && s.email);
+}
+
+function backups_() {
+  return rows_(BACKUP_SHEET, 1).map(r => clean_(r[0], 120)).filter(Boolean);
+}
+
+function visits_() {
+  return rows_(VISITORS_SHEET, HEADINGS[VISITORS_SHEET].length).map((r, i) => {
+    const visit = { row: i + 2 };
+    Object.keys(COL).forEach(key => { visit[key] = r[COL[key] - 1]; });
+    return visit;
+  }).filter(v => v.code && v.signedIn instanceof Date);
+}
+
+function findVisit_(code) {
+  return visits_().find(v => v.code === code) || null;
+}
+
+function markSignedOut_(row, by) {
+  visitorsSheet_().getRange(row, COL.signedOut, 1, 2).setValues([[new Date(), by]]);
+}
+
+// One address per email, so a bad address can't stop the others
+function send_(to, subject, body) {
+  try {
+    MailApp.sendEmail({ to: to, subject: subject, body: body, name: 'RBD Guest Sign-in' });
+    return true;
+  } catch (err) {
+    console.error(err);
+    return false;
+  }
+}
+
+function withLock_(fn) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    return fn();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function time_(date) {
+  return Utilities.formatDate(date, SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), 'MMM d, h:mm a');
+}
+
+// Stored as plain text, so a typed "=..." can't run as a formula and a code of digits stays text
+function asText_(value) {
+  return value ? "'" + value : '';
+}
+
+function clean_(value, max) {
+  return String(value == null ? '' : value).replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+// An error whose message is meant for the guest
+function userError_(message) {
+  const err = new Error(message);
+  err.forUser = true;
+  return err;
+}
+
+function json_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}

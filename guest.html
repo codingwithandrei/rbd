@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="referrer" content="no-referrer">
+    <meta name="robots" content="noindex">
+    <title>Guest Sign-in - RBD Packaging</title>
+    <script src="theme.js?v=20261130"></script>
+    <meta name="theme-color" content="#2563eb">
+    <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+    <link rel="stylesheet" href="styles.css?v=20261130b">
+</head>
+<body>
+    <div class="container">
+        <header class="header">
+            <h1 class="logo">Welcome to RBD Packaging</h1>
+            <p class="subtitle">Guest sign-in</p>
+        </header>
+
+        <main class="main-content">
+            <div class="form-container">
+                <div id="guestMessage"><p style="text-align: center; color: var(--gray-600);">Loading…</p></div>
+
+                <form id="guestForm" style="display: none;">
+                    <div class="form-group">
+                        <label for="guestName" class="form-label">Your name</label>
+                        <input type="text" id="guestName" class="form-input" maxlength="80" autocomplete="name" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="guestCompany" class="form-label">Your company</label>
+                        <input type="text" id="guestCompany" class="form-input" maxlength="80" autocomplete="organization" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="guestReason" class="form-label">Reason for visit</label>
+                        <input type="text" id="guestReason" class="form-input" maxlength="200" autocomplete="off" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="guestHost" class="form-label">Who are you visiting?</label>
+                        <select id="guestHost" class="form-input" required></select>
+                    </div>
+                    <div class="form-group">
+                        <label for="guestEmail" class="form-label">Your email (optional)</label>
+                        <input type="email" id="guestEmail" class="form-input" maxlength="120" autocomplete="email">
+                        <p style="color: var(--gray-600); font-size: 0.9rem; margin-top: 8px;">Only used to remind you to sign out after an hour.</p>
+                    </div>
+                    <button type="submit" id="signInBtn" class="btn btn-primary btn-block">Sign in</button>
+                </form>
+
+                <button type="button" id="signOutBtn" class="btn btn-primary btn-block" style="display: none; margin-top: 24px;">Sign out</button>
+                <button type="button" id="againBtn" class="btn btn-secondary btn-block" style="display: none; margin-top: 24px;">Sign in again</button>
+            </div>
+        </main>
+
+        <footer class="footer">
+            <img src="rbd-logo.png.png" alt="RBD Logo" style="max-width: 80px; height: auto; margin-bottom: 8px; display: block; margin-left: auto; margin-right: auto;">
+            <p>&copy; 2026 RBD Packaging</p>
+        </footer>
+    </div>
+
+    <script>
+        // The Google script that keeps the visitor log and sends the emails (sheet-scripts/guest-sign-in.gs)
+        let GUEST_URL = '';
+        const STORE_KEY = 'rbd-guest-visit';
+        const el = id => document.getElementById(id);
+
+        // The code of this phone's visit, so scanning the sign again offers Sign out
+        function savedCode(value) {
+            try {
+                if (value === undefined) return localStorage.getItem(STORE_KEY);
+                if (value) localStorage.setItem(STORE_KEY, value);
+                else localStorage.removeItem(STORE_KEY);
+            } catch (e) { /* private mode: the reminder email still has the link */ }
+            return null;
+        }
+
+        function newCode() {
+            return [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+        }
+
+        // Kept until a sign-in works, so a retry is the same visit
+        let pendingCode = newCode();
+        let currentCode = null;
+
+        async function call(body) {
+            let result;
+            try {
+                // A plain-text body keeps this a simple request (Apps Script can't answer a CORS preflight)
+                const response = await fetch(GUEST_URL, body ? { method: 'POST', body: JSON.stringify(body) } : { cache: 'no-store' });
+                result = await response.json();
+            } catch (error) {
+                console.error(error);
+                throw new Error('Could not connect. Check your signal and try again.');
+            }
+            if (!result.ok) throw new Error(result.error || 'Something went wrong. Please try again.');
+            return result;
+        }
+
+        function showMessage(kind, title, text) {
+            const box = document.createElement('div');
+            box.className = `${kind}-message`;
+            const heading = document.createElement('h3');
+            heading.style.marginBottom = '8px';
+            heading.textContent = title;
+            const body = document.createElement('p');
+            body.textContent = text;
+            box.append(heading, body);
+            el('guestMessage').replaceChildren(box);
+            el('guestMessage').scrollIntoView({ block: 'nearest' });
+        }
+
+        function show(...ids) {
+            ['guestForm', 'signOutBtn', 'againBtn'].forEach(id => {
+                el(id).style.display = ids.includes(id) ? 'block' : 'none';
+            });
+        }
+
+        function showVisit(visit, emailed) {
+            if (visit.signedOut) {
+                savedCode('');
+                showMessage(visit.automatic ? 'info' : 'success', 'You are signed out',
+                    `${visit.automatic ? 'You were signed out automatically' : 'You signed out'} at ${visit.signedOut}. Thank you for visiting.`);
+                show('againBtn');
+                return;
+            }
+            if (emailed === false) {
+                showMessage('error', 'Signed in, but no one was emailed',
+                    `You are signed in, ${visit.name}, but the email did not send. Please call the person you are visiting.`);
+            } else {
+                showMessage('success', `You are signed in, ${visit.name}`,
+                    emailed ? `Our team has been emailed that you are here. Please wait here and someone will come to meet you.`
+                        : `Signed in at ${visit.signedIn}. Please sign out when you leave.`);
+            }
+            show('signOutBtn');
+        }
+
+        async function showForm() {
+            try {
+                const list = await call();
+                el('guestHost').replaceChildren(new Option('Choose a name', ''),
+                    ...list.hosts.map(name => new Option(name, name)), new Option(list.notSure, list.notSure));
+                el('guestMessage').replaceChildren();
+                show('guestForm');
+            } catch (error) {
+                showMessage('error', 'Sign-in is not available', `${error.message} You can also call the person you are visiting.`);
+                show();
+            }
+        }
+
+        el('guestForm').addEventListener('submit', async event => {
+            event.preventDefault();
+            el('signInBtn').disabled = true;
+            el('signInBtn').textContent = 'Signing in…';
+            try {
+                const result = await call({
+                    action: 'signIn',
+                    code: pendingCode,
+                    name: el('guestName').value,
+                    company: el('guestCompany').value,
+                    reason: el('guestReason').value,
+                    visiting: el('guestHost').value,
+                    email: el('guestEmail').value
+                });
+                currentCode = pendingCode;
+                pendingCode = newCode();
+                savedCode(currentCode);
+                showVisit(result.visit, result.emailed);
+            } catch (error) {
+                showMessage('error', 'Not signed in', error.message);
+            }
+            el('signInBtn').disabled = false;
+            el('signInBtn').textContent = 'Sign in';
+        });
+
+        el('signOutBtn').addEventListener('click', async () => {
+            el('signOutBtn').disabled = true;
+            try {
+                showVisit((await call({ action: 'signOut', code: currentCode })).visit);
+            } catch (error) {
+                showMessage('error', 'Not signed out', error.message);
+            }
+            el('signOutBtn').disabled = false;
+        });
+
+        el('againBtn').addEventListener('click', () => {
+            currentCode = null;
+            history.replaceState(null, '', location.pathname);
+            el('guestForm').reset();
+            showForm();
+        });
+
+        async function start() {
+            if (!GUEST_URL) {
+                showMessage('error', 'Sign-in is not set up yet', 'Please call the person you are visiting.');
+                return;
+            }
+            // The reminder email's link only opens the visit; signing out takes a tap, because some
+            // email systems open links on their own
+            const linked = new URLSearchParams(location.search).get('visit');
+            currentCode = linked || savedCode();
+            if (!currentCode) return showForm();
+            try {
+                const { visit } = await call({ action: 'status', code: currentCode });
+                if (visit && (linked || !visit.signedOut)) return showVisit(visit);
+                if (linked) {
+                    showMessage('error', 'Visit not found', 'This sign-out link is not valid.');
+                    return;
+                }
+                savedCode('');
+                currentCode = null;
+                showForm();
+            } catch (error) {
+                showMessage('error', 'Could not load your visit', `${error.message}`);
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', start);
+    </script>
+</body>
+</html>
