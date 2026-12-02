@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="referrer" content="no-referrer">
     <meta name="robots" content="noindex">
-    <title>Guest Sign-in - RBD Packaging</title>
+    <title>Guest Check-in - RBD Packaging</title>
     <script src="theme.js?v=20261130"></script>
     <meta name="theme-color" content="#2563eb">
     <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
@@ -15,7 +15,7 @@
     <div class="container">
         <header class="header">
             <h1 class="logo">Welcome to RBD Packaging</h1>
-            <p class="subtitle">Guest sign-in</p>
+            <p class="subtitle">Guest check-in</p>
         </header>
 
         <main class="main-content">
@@ -25,9 +25,9 @@
                 <!-- The visitor policy, read before the form opens -->
                 <div id="guestPolicy" style="display: none;">
                     <h2 style="margin-bottom: 8px;">Visitor policy</h2>
-                    <p style="margin-bottom: 16px;">Please read this before you sign in. We document all visitors so we know who is on site and to meet Food Defense and audit requirements.</p>
-                    <h3>Signing in</h3>
-                    <p style="margin-bottom: 16px;">Sign in accurately. The Front Desk will give you a numbered visitor badge and page your host to escort you.</p>
+                    <p style="margin-bottom: 16px;">Please read this before you check in. We document all visitors so we know who is on site and to meet Food Defense and audit requirements.</p>
+                    <h3>Checking in</h3>
+                    <p style="margin-bottom: 16px;">Check in accurately. The Front Desk will give you a numbered visitor badge and page your host to escort you.</p>
                     <h3>During your visit</h3>
                     <p style="margin-bottom: 16px;">Wear your badge and stay in authorized areas. Your host is responsible for escorting you.</p>
                     <h3>In production, printing, warehouse and shipping areas</h3>
@@ -42,7 +42,7 @@
                     <h3>In an emergency</h3>
                     <p style="margin-bottom: 16px;">Leave by the designated paths and emergency exits, then go to an emergency assembly point for roll call.</p>
                     <h3>When you leave</h3>
-                    <p style="margin-bottom: 16px;">Sign out and return your badge to the Front Desk.</p>
+                    <p style="margin-bottom: 16px;">Check out and return your badge to the Front Desk.</p>
                     <button type="button" id="policyBtn" class="btn btn-primary btn-block" style="margin-top: 24px;">I have read this, continue</button>
                 </div>
 
@@ -70,15 +70,15 @@
                     <div class="form-group">
                         <label for="guestEmail" class="form-label">Your email (optional)</label>
                         <input type="email" id="guestEmail" class="form-input" maxlength="120" autocomplete="email">
-                        <p style="color: var(--gray-600); font-size: 0.9rem; margin-top: 8px;">Only used to remind you to sign out after an hour.</p>
+                        <p style="color: var(--gray-600); font-size: 0.9rem; margin-top: 8px;">Only used to remind you to check out after an hour.</p>
                     </div>
-                    <button type="submit" id="signInBtn" class="btn btn-primary btn-block">Sign in</button>
+                    <button type="submit" id="signInBtn" class="btn btn-primary btn-block">Check in</button>
                 </form>
 
                 <a id="callBtn" href="tel:+17146304391" class="btn btn-yellow btn-block" style="display: none; margin-top: 24px; text-align: center;"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="vertical-align: -5px; margin-right: 8px;"><path d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C10.6 21 3 13.4 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.2.2 2.4.6 3.6.1.3 0 .7-.2 1z"/></svg>Call</a>
                 <button type="button" id="stillHereBtn" class="btn btn-secondary btn-block" style="display: none; margin-top: 24px;">I'm still here</button>
-                <button type="button" id="signOutBtn" class="btn btn-primary btn-block" style="display: none; margin-top: 24px;">Sign out</button>
-                <button type="button" id="againBtn" class="btn btn-secondary btn-block" style="display: none; margin-top: 24px;">Sign in again</button>
+                <button type="button" id="signOutBtn" class="btn btn-primary btn-block" style="display: none; margin-top: 24px;">Check out</button>
+                <button type="button" id="againBtn" class="btn btn-secondary btn-block" style="display: none; margin-top: 24px;">Check in again</button>
             </div>
         </main>
 
@@ -94,7 +94,7 @@
         const STORE_KEY = 'rbd-guest-visit';
         const el = id => document.getElementById(id);
 
-        // The code of this phone's visit, so scanning the sign again offers Sign out
+        // The code of this phone's visit, so scanning the sign again offers Check out
         function savedCode(value) {
             try {
                 if (value === undefined) return localStorage.getItem(STORE_KEY);
@@ -148,24 +148,24 @@
         function showVisit(visit, emailed) {
             if (visit.signedOut) {
                 savedCode('');
-                showMessage(visit.automatic ? 'info' : 'success', 'You are signed out',
-                    `${visit.automatic ? 'You were signed out automatically' : 'You signed out'} at ${visit.signedOut}. Thank you for visiting.`);
+                showMessage(visit.automatic ? 'info' : 'success', 'You are checked out',
+                    `${visit.automatic ? 'You were checked out automatically' : 'You checked out'} at ${visit.signedOut}. Thank you for visiting.`);
                 show('againBtn');
                 return;
             }
             if (visit.reminded) {
                 showMessage('info', `Are you still here, ${visit.name}?`,
-                    `Tap "I'm still here" to stay signed in, or sign out if you have left. Otherwise you will be signed out automatically.`);
+                    `Tap "I'm still here" to stay checked in, or check out if you have left. Otherwise you will be checked out automatically.`);
                 show('stillHereBtn', 'signOutBtn');
                 return;
             }
             if (emailed === false) {
-                showMessage('error', 'Signed in, but no one was emailed',
-                    `You are signed in, ${visit.name}, but the email did not send. Please call us.`);
+                showMessage('error', 'Checked in, but no one was emailed',
+                    `You are checked in, ${visit.name}, but the email did not send. Please call us.`);
             } else {
-                showMessage('success', `You are signed in, ${visit.name}`,
+                showMessage('success', `You are checked in, ${visit.name}`,
                     emailed ? `Our team has been emailed that you are here. Please wait here and someone will come to meet you, or call us.`
-                        : `Signed in at ${visit.signedIn}. Please sign out when you leave.`);
+                        : `Checked in at ${visit.signedIn}. Please check out when you leave.`);
             }
             show('callBtn', 'signOutBtn');
         }
@@ -193,7 +193,7 @@
                 el('guestMessage').replaceChildren();
                 show('guestPolicy');
             } catch (error) {
-                showMessage('error', 'Sign-in is not available', `${error.message} You can also call us.`);
+                showMessage('error', 'Check-in is not available', `${error.message} You can also call us.`);
                 show('callBtn');
             }
         }
@@ -206,7 +206,7 @@
         el('guestForm').addEventListener('submit', async event => {
             event.preventDefault();
             el('signInBtn').disabled = true;
-            el('signInBtn').textContent = 'Signing in…';
+            el('signInBtn').textContent = 'Checking in…';
             try {
                 const result = await call({
                     action: 'signIn',
@@ -223,10 +223,10 @@
                 savedCode(currentCode);
                 showVisit(result.visit, result.emailed);
             } catch (error) {
-                showMessage('error', 'Not signed in', error.message);
+                showMessage('error', 'Not checked in', error.message);
             }
             el('signInBtn').disabled = false;
-            el('signInBtn').textContent = 'Sign in';
+            el('signInBtn').textContent = 'Check in';
         });
 
         el('signOutBtn').addEventListener('click', async () => {
@@ -234,7 +234,7 @@
             try {
                 showVisit((await call({ action: 'signOut', code: currentCode })).visit);
             } catch (error) {
-                showMessage('error', 'Not signed out', error.message);
+                showMessage('error', 'Not checked out', error.message);
             }
             el('signOutBtn').disabled = false;
         });
@@ -258,7 +258,7 @@
 
         async function start() {
             if (!GUEST_URL) {
-                showMessage('error', 'Sign-in is not set up yet', 'Please call the person you are visiting.');
+                showMessage('error', 'Check-in is not set up yet', 'Please call the person you are visiting.');
                 return;
             }
             // The reminder email's link only opens the visit; signing out takes a tap, because some
@@ -270,7 +270,7 @@
                 const { visit } = await call({ action: 'status', code: currentCode });
                 if (visit && (linked || !visit.signedOut)) return showVisit(visit);
                 if (linked) {
-                    showMessage('error', 'Visit not found', 'This sign-out link is not valid.');
+                    showMessage('error', 'Visit not found', 'This check-out link is not valid.');
                     return;
                 }
                 savedCode('');

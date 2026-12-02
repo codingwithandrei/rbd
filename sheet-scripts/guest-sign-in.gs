@@ -115,7 +115,7 @@ function signIn_(req) {
     if (existing) return existing;
     const now = new Date();
     const recent = visits_().filter(v => now - v.signedIn < 10 * 60000).length;
-    if (recent >= MAX_PER_10_MIN) throw userError_('Too many sign-ins right now. Please call the person you are visiting.');
+    if (recent >= MAX_PER_10_MIN) throw userError_('Too many check-ins right now. Please call the person you are visiting.');
     const sheet = visitorsSheet_();
     const row = sheet.getLastRow() + 1;
     sheet.getRange(row, 1, 1, HEADINGS[VISITORS_SHEET].length).setValues([[now, asText_(entry.name), asText_(entry.company),
@@ -127,7 +127,7 @@ function signIn_(req) {
   let emailed = !!found.emailed;
   if (!emailed) {
     const to = [...new Set((host ? [host] : group).map(s => s.email).concat(backups_()).map(a => a.toLowerCase()))];
-    const body = `${found.name} from ${found.company} has signed in at the entrance.\n\n`
+    const body = `${found.name} from ${found.company} has checked in at the entrance.\n\n`
       + `Reason: ${found.reason}\n${found.visiting ? `Visiting: ${found.visiting}\n` : ''}Phone: ${found.phone}\nTime: ${time_(found.signedIn)}\n\n`
       + (host ? `The guest asked for ${host.name}.`
         : `${entry.visiting ? 'The guest was not sure who to ask for. ' : ''}Everyone listed for ${entry.reason} gets this email.`);
@@ -197,9 +197,9 @@ function checkVisits() {
   });
   reminders.forEach(v => {
     const sent = send_(v.guestEmail, 'Are you still at RBD Packaging?',
-      'You are signed in as a guest at RBD Packaging.\n\n'
-      + `Please open this link to sign out, or to tell us you are still here:\n${APP_URL}?visit=${v.code}\n\n`
-      + `If you do not answer in the next ${SIGN_OUT_AFTER_MIN} minutes, you will be signed out automatically.`);
+      'You are checked in as a guest at RBD Packaging.\n\n'
+      + `Please open this link to check out, or to tell us you are still here:\n${APP_URL}?visit=${v.code}\n\n`
+      + `If you do not answer in the next ${SIGN_OUT_AFTER_MIN} minutes, you will be checked out automatically.`);
     if (!sent) visitorsSheet_().getRange(v.row, COL.notes).setValue(asText_((v.notes ? v.notes + '; ' : '') + 'Reminder email not sent'));
   });
 }
@@ -245,7 +245,7 @@ function markSignedOut_(row, by) {
 // One address per email, so a bad address can't stop the others
 function send_(to, subject, body) {
   try {
-    MailApp.sendEmail({ to: to, subject: subject, body: body, name: 'RBD Guest Sign-in' });
+    MailApp.sendEmail({ to: to, subject: subject, body: body, name: 'RBD Guest Check-in' });
     return true;
   } catch (err) {
     console.error(err);
