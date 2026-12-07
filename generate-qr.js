@@ -284,10 +284,6 @@ async function importQRCodesToDatabase(qrCodes) {
     const batchId = `batch-import-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
     console.log('Batch ID for CSV import:', batchId);
     
-    // Always use production URL so scanned QRs open the live site, even if generated locally
-    const productionUrl = 'https://rbd-weld.vercel.app';
-    const baseUrl = productionUrl;
-    
     for (const qr of qrCodes) {
         try {
             const qrValue = `${qr.lotNumber}-${qr.stockNumber}`;
@@ -301,10 +297,7 @@ async function importQRCodesToDatabase(qrCodes) {
             }
             
             // Generate QR URL if not provided (same as manual generation)
-            let qrUrl = qr.qrUrl;
-            if (!qrUrl) {
-                qrUrl = `${baseUrl}/index.html?qr=${encodeURIComponent(qrValue)}&lot=${encodeURIComponent(qr.lotNumber)}&stock=${encodeURIComponent(qr.stockNumber)}`;
-            }
+            const qrUrl = qr.qrUrl || masterQrUrl(qrValue);
             
             // Create QR code in database (same as manual generation, with batchId)
             await DB.qrCodes.create({
@@ -375,12 +368,8 @@ async function generateQRCodes() {
         // Create QR value (lot-stock format)
         const qrValue = `${data.lotNumber}-${data.stockNumber}`;
         
-        // Always use production URL so scanned QRs open the live site, even if generated locally
-        const productionUrl = 'https://rbd-weld.vercel.app';
-        const baseUrl = productionUrl;
-        
-        // Create QR code data - always use full URL so it works when scanned from phone
-        const qrData = `${baseUrl}/index.html?qr=${encodeURIComponent(qrValue)}&lot=${encodeURIComponent(data.lotNumber)}&stock=${encodeURIComponent(data.stockNumber)}`;
+        // Short link to the live site (see masterQrUrl in view-qr-codes.js), so the QR scans easily from a phone
+        const qrData = masterQrUrl(qrValue);
         
         // Also create a JSON version for direct scanning (shows data in QR reader)
         const qrDataJSON = JSON.stringify({
@@ -415,7 +404,7 @@ async function generateQRCodes() {
                             qrValue: qr.qrValue,
                             lotNumber: qr.lotNumber,
                             stockNumber: qr.stockNumber,
-                            qrUrl: qr.qrData,  // Save the full URL for printing
+                            qrUrl: qr.qrData,  // The link printed in the QR
                             batchId: batchId   // Store batch ID for grouping
                         });
                         
@@ -499,7 +488,7 @@ function appendLabel(container, data, qrUrl, qrElementId) {
             height: 200,
             colorDark: '#000000',
             colorLight: '#ffffff',
-            correctLevel: QRCode.CorrectLevel.H
+            correctLevel: masterQrLevel()
         });
     } catch (error) {
         console.error('QR Code generation error:', error);

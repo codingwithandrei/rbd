@@ -5,23 +5,36 @@ let searchQuery = '';
 
 const PRODUCTION_URL = 'https://rbd-weld.vercel.app';
 
+// Master roll labels use a short link, like the roll labels, so the QR has fewer, bigger squares and scans
+// easily; the home page looks up the lot and stock from the QR value. Labels printed with the older long
+// link (index.html?qr=...&lot=...&stock=...) keep working.
+function masterQrUrl(qrValue) {
+    return `${PRODUCTION_URL}/?qr=${encodeURIComponent(qrValue)}`;
+}
+
+// Medium error correction, like the roll labels: enough for a scuffed label, with far fewer squares than High
+function masterQrLevel() {
+    return QRCode.CorrectLevel.M;
+}
+
+// The link to print for a saved QR code. Our own links (the live site, or a local test copy) are rebuilt as
+// the short link; a link pointing somewhere else, brought in by a CSV import, is printed as it is.
 function resolveProductionQrUrl(qr) {
-    let qrUrl = qr.qrUrl || '';
-    if (qrUrl && (qrUrl.includes('localhost') || qrUrl.includes('127.0.0.1') || qrUrl.includes('192.168.'))) {
+    const stored = qr.qrUrl || '';
+    let value = qr.qrValue || '';
+    if (stored) {
         try {
-            const urlObj = new URL(qrUrl);
-            const qrParam = urlObj.searchParams.get('qr') || qr.qrValue;
-            const lotParam = urlObj.searchParams.get('lot') || qr.lotNumber;
-            const stockParam = urlObj.searchParams.get('stock') || qr.stockNumber;
-            return `${PRODUCTION_URL}/index.html?qr=${encodeURIComponent(qrParam)}&lot=${encodeURIComponent(lotParam)}&stock=${encodeURIComponent(stockParam)}`;
+            const url = new URL(stored);
+            const ours = url.hostname === 'rbd-weld.vercel.app'
+                || /^(localhost|127\.0\.0\.1|192\.168\.)/.test(url.hostname);
+            if (!ours) return stored;
+            value = value || url.searchParams.get('qr') || '';
         } catch (e) {
-            // fall through and rebuild
+            return stored;
         }
     }
-    if (!qrUrl) {
-        return `${PRODUCTION_URL}/index.html?qr=${encodeURIComponent(qr.qrValue)}&lot=${encodeURIComponent(qr.lotNumber)}&stock=${encodeURIComponent(qr.stockNumber)}`;
-    }
-    return qrUrl;
+    if (!value && qr.lotNumber && qr.stockNumber) value = `${qr.lotNumber}-${qr.stockNumber}`;
+    return masterQrUrl(value);
 }
 
 document.addEventListener('DOMContentLoaded', async function() {
@@ -312,7 +325,7 @@ function generateBatchQRCodes(container, qrCodes, startIndex) {
                 height: 200,
                 colorDark: '#000000',
                 colorLight: '#ffffff',
-                correctLevel: QRCode.CorrectLevel.H
+                correctLevel: masterQrLevel()
             });
         } catch (error) {
             console.error('Error generating QR code:', error);
@@ -363,19 +376,7 @@ function printBatch(batchId, event) {
             
             // Generate QR code for print
             const qrElement = document.getElementById(`print-qr-${index}`);
-            // Always use production URL
-            const productionUrl = 'https://rbd-weld.vercel.app';
-            let qrUrl = qr.qrUrl;
-            
-            if (qrUrl && (qrUrl.includes('localhost') || qrUrl.includes('127.0.0.1') || qrUrl.includes('192.168.'))) {
-                const urlObj = new URL(qrUrl);
-                const qrParam = urlObj.searchParams.get('qr') || qr.qrValue;
-                const lotParam = urlObj.searchParams.get('lot') || qr.lotNumber;
-                const stockParam = urlObj.searchParams.get('stock') || qr.stockNumber;
-                qrUrl = `${productionUrl}/index.html?qr=${encodeURIComponent(qrParam)}&lot=${encodeURIComponent(lotParam)}&stock=${encodeURIComponent(stockParam)}`;
-            } else if (!qrUrl) {
-                qrUrl = `${productionUrl}/index.html?qr=${encodeURIComponent(qr.qrValue)}&lot=${encodeURIComponent(qr.lotNumber)}&stock=${encodeURIComponent(qr.stockNumber)}`;
-            }
+            const qrUrl = resolveProductionQrUrl(qr);
             
             try {
                 new QRCode(qrElement, {
@@ -384,7 +385,7 @@ function printBatch(batchId, event) {
                     height: 120,
                     colorDark: '#000000',
                     colorLight: '#ffffff',
-                    correctLevel: QRCode.CorrectLevel.H
+                    correctLevel: masterQrLevel()
                 });
                 
                 const canvas = qrElement.querySelector('canvas');
@@ -617,10 +618,6 @@ async function importQRCodesToDatabase(qrCodes) {
     const batchId = `batch-import-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
     console.log('Batch ID for CSV import:', batchId);
     
-    // Always use production URL so scanned QRs open the live site, even if generated locally
-    const productionUrl = 'https://rbd-weld.vercel.app';
-    const baseUrl = productionUrl;
-    
     for (const qr of qrCodes) {
         try {
             const qrValue = `${qr.lotNumber}-${qr.stockNumber}`;
@@ -634,10 +631,7 @@ async function importQRCodesToDatabase(qrCodes) {
             }
             
             // Generate QR URL if not provided (same as manual generation)
-            let qrUrl = qr.qrUrl;
-            if (!qrUrl) {
-                qrUrl = `${baseUrl}/index.html?qr=${encodeURIComponent(qrValue)}&lot=${encodeURIComponent(qr.lotNumber)}&stock=${encodeURIComponent(qr.stockNumber)}`;
-            }
+            const qrUrl = qr.qrUrl || masterQrUrl(qrValue);
             
             // Create QR code in database (same as manual generation, with batchId)
             await DB.qrCodes.create({
@@ -676,7 +670,7 @@ function exportLabelsCSV() {
         codesToExport.forEach(qr => {
             const stockNumber = (qr.stockNumber || '').replace(/"/g, '""');
             const lotNumber = (qr.lotNumber || '').replace(/"/g, '""');
-            const qrUrl = (qr.qrUrl || '').replace(/"/g, '""');
+            const qrUrl = resolveProductionQrUrl(qr).replace(/"/g, '""');
             csvContent += `"${stockNumber}","${lotNumber}","${qrUrl}"\n`;
         });
 
@@ -736,22 +730,7 @@ function printLabels() {
 
             // Generate QR code for print
             const qrElement = document.getElementById(`print-qr-${index}`);
-            // Always use production URL for QR codes (never localhost)
-            const productionUrl = 'https://rbd-weld.vercel.app';
-            let qrUrl = qr.qrUrl;
-            
-            // If qrUrl exists but contains localhost, replace it with production URL
-            if (qrUrl && (qrUrl.includes('localhost') || qrUrl.includes('127.0.0.1') || qrUrl.includes('192.168.'))) {
-                // Extract the query parameters and rebuild with production URL
-                const urlObj = new URL(qrUrl);
-                const qrParam = urlObj.searchParams.get('qr') || qr.qrValue;
-                const lotParam = urlObj.searchParams.get('lot') || qr.lotNumber;
-                const stockParam = urlObj.searchParams.get('stock') || qr.stockNumber;
-                qrUrl = `${productionUrl}/index.html?qr=${encodeURIComponent(qrParam)}&lot=${encodeURIComponent(lotParam)}&stock=${encodeURIComponent(stockParam)}`;
-            } else if (!qrUrl) {
-                // Construct URL if not exists
-                qrUrl = `${productionUrl}/index.html?qr=${encodeURIComponent(qr.qrValue)}&lot=${encodeURIComponent(qr.lotNumber)}&stock=${encodeURIComponent(qr.stockNumber)}`;
-            }
+            const qrUrl = resolveProductionQrUrl(qr);
             
             try {
                 // Generate QR code with fixed size for print (120px = matches CSS)
@@ -761,7 +740,7 @@ function printLabels() {
                     height: 120, // Fixed size to match CSS
                     colorDark: '#000000',
                     colorLight: '#ffffff',
-                    correctLevel: QRCode.CorrectLevel.H
+                    correctLevel: masterQrLevel()
                 });
                 
                 // Ensure QR code has fixed dimensions for print
