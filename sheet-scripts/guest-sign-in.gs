@@ -13,6 +13,18 @@
  *  5. Deploy > New deployment > Web app, execute as Me, access Anyone. Put its /exec link in guest.html.
  * After changing this file, deploy a New version of the same deployment so the link stays the same.
  *
+ * Texts through Zoom Phone (optional; off until Zoom is connected):
+ *  a. Add "script.external_request" to oauthScopes in appsscript.json, so the script can reach Zoom.
+ *  b. In the Zoom App Marketplace, a Zoom admin makes a General app (user-managed, not Server-to-Server)
+ *     with the redirect URL set to ZOOM_REDIRECT below and the scopes to send SMS and read the user.
+ *  c. In Project Settings > Script properties add ZOOM_CLIENT_ID, ZOOM_CLIENT_SECRET and ZOOM_SMS_FROM
+ *     (the Zoom number texts come from, like +17145551234). Never put these in this file.
+ *  d. Run "connectZoom", open the link it logs while signed in to the Zoom account that owns that number,
+ *     and allow it. The page then says Zoom is connected.
+ *  e. Put mobile numbers in the Staff tab's Mobile column. People with no mobile only get emails.
+ * Each person paged gets a text with their own Accept link, and the others get a text when someone accepts.
+ * To stop texting, delete ZOOM_REFRESH_TOKEN from Script properties.
+ *
  * Each sign-in adds a row to Visitors and emails everyone listed for that reason, or only
  * the person picked under Other, plus everyone on Backup. The email says which door the guest is at.
  * Each person's email has their own Accept link. The first to accept is assigned, and everyone who got
@@ -31,15 +43,17 @@ const STAFF_SHEET = 'Staff';
 const BACKUP_SHEET = 'Backup';
 const VISITORS_SHEET = 'Visitors';
 const HEADINGS = {
-  [STAFF_SHEET]: ['Reason', 'Name', 'Email'],
+  [STAFF_SHEET]: ['Reason', 'Name', 'Email', 'Mobile'],
   [BACKUP_SHEET]: ['Email'],
   [VISITORS_SHEET]: ['Signed in', 'Name', 'Company', 'Phone', 'Reason', 'Visiting', 'Guest email', 'Emailed',
     'Reminder time', 'Last said still here', 'Signed out', 'Signed out by', 'Notes', 'Visit code',
-    'Entrance', 'Accepted by', 'Accepted', 'Accept codes']
+    'Entrance', 'Accepted by', 'Accepted', 'Accept codes', 'Texted']
 };
 const COL = { signedIn: 1, name: 2, company: 3, phone: 4, reason: 5, visiting: 6, guestEmail: 7, emailed: 8,
   reminded: 9, stillHere: 10, signedOut: 11, signedOutBy: 12, notes: 13, code: 14,
-  entrance: 15, acceptedBy: 16, accepted: 17, acceptCodes: 18 };
+  entrance: 15, acceptedBy: 16, accepted: 17, acceptCodes: 18, texted: 19 };
+// Where Zoom sends the browser back after connecting: this script's web app link
+const ZOOM_REDIRECT = 'https://script.google.com/macros/s/AKfycbwJRQJFmUixIpn06zALmefxw7v_-mmhCxrCD7P2W1YcJdJBz6PrCFl8-Xlvjw16KuwM/exec';
 // The reason whose guests are asked who they are visiting
 const OTHER = 'Other';
 const NOT_SURE = 'Not sure / not listed';
@@ -65,7 +79,10 @@ function setup() {
 // ---------------------------------------------------------------- From the guest page
 
 // The reasons a guest can pick, with the names under Other. No emails.
-function doGet() {
+// Also where Zoom comes back to after connecting.
+function doGet(e) {
+  const params = (e && e.parameter) || {};
+  if (params.code && params.state) return zoomConnected_(params);
   try {
     const reasons = [];
     staff_().forEach(s => {
@@ -130,7 +147,7 @@ function signIn_(req) {
     const row = sheet.getLastRow() + 1;
     sheet.getRange(row, 1, 1, HEADINGS[VISITORS_SHEET].length).setValues([[now, asText_(entry.name), asText_(entry.company),
       asText_(entry.phone), asText_(entry.reason), asText_(entry.visiting), asText_(entry.email), '', '', '', '', '', '', asText_(req.code),
-      entry.entrance, '', '', asText_(to.map(address => `${newCode_()} ${address}`).join(', '))]]);
+      entry.entrance, '', '', asText_(to.map(address => `${newCode_()} ${address}`).join(', ')), '']]);
     SpreadsheetApp.flush();
     return findVisit_(req.code);
   });
@@ -153,8 +170,23 @@ function signIn_(req) {
     sheet.getRange(row, COL.emailed).setValue(sent.join(', '));
     // Gmail's thread for each email, so the acceptance goes in the same one
     sheet.getRange(row, COL.acceptCodes).setValue(asText_(people.map(p => `${p.code} ${p.email}${p.sent ? ' ' + p.sent.threadId : ''}`).join(', ')));
-    if (!people.length) sheet.getRange(row, COL.notes).setValue('No one to email: fill in the Staff and Backup tabs');
-    else sheet.getRange(row, COL.notes).setValue(failed.length ? 'Not emailed: ' + failed.join(', ') : '');
+    const notes = [];
+    if (!people.length) notes.push('No one to email: fill in the Staff and Backup tabs');
+    else if (failed.length) notes.push('Not emailed: ' + failed.join(', '));
+    // A text too, for everyone paged who has a mobile in the Staff tab
+    if (textingOn_() && !found.texted) {
+      const texted = [];
+      const notTexted = [];
+      textList_(found).forEach(p => {
+        const error = text_(p.mobile, `RBD guest at the ${found.entrance.toLowerCase()}: ${found.name} (${found.company}), `
+          + `${found.reason}. Accept: ${APP_URL}?accept=${p.code}`);
+        if (error) notTexted.push(`${p.name} (${error})`);
+        else texted.push(p.name);
+      });
+      sheet.getRange(row, COL.texted).setValue(asText_(texted.join(', ')));
+      if (notTexted.length) notes.push('Not texted: ' + notTexted.join(', '));
+    }
+    sheet.getRange(row, COL.notes).setValue(asText_(notes.join('; ')));
   }
   return { ok: true, emailed: emailed, visit: status_(req.code) };
 }
@@ -232,9 +264,18 @@ function accept_(code) {
     const visit = taken.visit;
     const body = `${taken.you} has accepted ${visit.name} from ${visit.company} and is assigned to meet them at the ${visit.entrance.toLowerCase()}.`;
     const failed = acceptCodes_(visit).filter(p => !send_(p.email, 'Re: ' + subject_(visit), body, { reference: p.reference, threadId: p.threadId })).map(p => p.email);
-    if (failed.length) {
+    const notes = failed.length ? ['Acceptance not emailed: ' + failed.join(', ')] : [];
+    // Everyone else who was texted about the guest is texted who has them
+    if (textingOn_() && visit.texted) {
+      const texted = String(visit.texted).split(', ');
+      const notTexted = textList_(visit).filter(p => p.code !== code && texted.indexOf(p.name) !== -1)
+        .map(p => ({ name: p.name, error: text_(p.mobile, `${taken.you} accepted ${visit.name} (${visit.company}) at the ${visit.entrance.toLowerCase()}.`) }))
+        .filter(p => p.error).map(p => `${p.name} (${p.error})`);
+      if (notTexted.length) notes.push('Acceptance not texted: ' + notTexted.join(', '));
+    }
+    if (notes.length) {
       const now = findAccept_(code).visit;
-      visitorsSheet_().getRange(now.row, COL.notes).setValue(asText_((now.notes ? now.notes + '; ' : '') + 'Acceptance not emailed: ' + failed.join(', ')));
+      visitorsSheet_().getRange(now.row, COL.notes).setValue(asText_((now.notes ? now.notes + '; ' : '') + notes.join('; ')));
     }
   }
   return { ok: true, guest: acceptStatus_(code) };
@@ -290,6 +331,146 @@ function checkVisits() {
       + `If you do not answer in the next ${SIGN_OUT_AFTER_MIN} minutes, you will be checked out automatically.`);
     if (!sent) visitorsSheet_().getRange(v.row, COL.notes).setValue(asText_((v.notes ? v.notes + '; ' : '') + 'Reminder email not sent'));
   });
+  // Zoom drops a connection that goes unused for 90 days, so renew it at least monthly
+  if (textingOn_() && Date.now() - Number(props_().getProperty('ZOOM_REFRESHED') || 0) > 30 * 86400000) {
+    try {
+      zoomToken_(true);
+    } catch (err) {
+      console.error(err);
+    }
+  }
+}
+
+// ---------------------------------------------------------------- Texts through Zoom Phone
+
+function props_() {
+  return PropertiesService.getScriptProperties();
+}
+
+function textingOn_() {
+  const p = props_().getProperties();
+  return !!(p.ZOOM_CLIENT_ID && p.ZOOM_CLIENT_SECRET && p.ZOOM_SMS_FROM && p.ZOOM_REFRESH_TOKEN && p.ZOOM_USER_ID);
+}
+
+// Run from the editor: logs the link that connects the Zoom account texts are sent from
+function connectZoom() {
+  const p = props_();
+  const id = p.getProperty('ZOOM_CLIENT_ID');
+  if (!id || !p.getProperty('ZOOM_CLIENT_SECRET')) throw new Error('First add ZOOM_CLIENT_ID and ZOOM_CLIENT_SECRET in Project Settings > Script properties.');
+  const state = newCode_();
+  p.setProperty('ZOOM_STATE', state);
+  const link = `https://zoom.us/oauth/authorize?response_type=code&client_id=${encodeURIComponent(id)}`
+    + `&redirect_uri=${encodeURIComponent(ZOOM_REDIRECT)}&state=${state}`;
+  console.log('Open this link signed in to the Zoom account that owns the texting number:\n' + link);
+  return link;
+}
+
+// Zoom sends the browser here after "Allow". The state must match the one connectZoom made, so no one else
+// can connect their own Zoom account.
+function zoomConnected_(params) {
+  let message;
+  try {
+    const p = props_();
+    const state = p.getProperty('ZOOM_STATE');
+    if (!state || params.state !== state) throw new Error('this link is not the latest one. Run connectZoom again.');
+    p.deleteProperty('ZOOM_STATE');
+    zoomTokenRequest_({ grant_type: 'authorization_code', code: params.code, redirect_uri: ZOOM_REDIRECT });
+    const me = zoomApi_('get', '/users/me');
+    p.setProperty('ZOOM_USER_ID', me.id);
+    message = `Zoom is connected as ${me.email || me.id}. Guest texts will come from ${p.getProperty('ZOOM_SMS_FROM') || 'the number in ZOOM_SMS_FROM (not set yet)'}.`;
+  } catch (err) {
+    console.error(err);
+    message = 'Zoom was not connected: ' + err.message;
+  }
+  return ContentService.createTextOutput(message);
+}
+
+// The people paged about a visit who have a mobile in the Staff tab, with their Accept codes
+function textList_(visit) {
+  const staff = staff_();
+  return acceptCodes_(visit).map(p => {
+    const s = staff.find(s => s.email.toLowerCase() === p.email && mobile_(s.mobile));
+    return s ? Object.assign(p, { name: s.name, mobile: mobile_(s.mobile) }) : null;
+  }).filter(Boolean);
+}
+
+// A US number as Zoom wants it (+1 and 10 digits), or '' if it isn't one
+function mobile_(value) {
+  const digits = String(value || '').replace(/\D/g, '');
+  if (digits.length === 10) return '+1' + digits;
+  if (digits.length === 11 && digits[0] === '1') return '+' + digits;
+  return '';
+}
+
+// Sends one text. Returns '' when sent, or what went wrong.
+function text_(mobile, message) {
+  try {
+    const p = props_();
+    zoomApi_('post', '/phone/sms/messages', {
+      message: message,
+      sender: { user_id: p.getProperty('ZOOM_USER_ID'), phone_number: p.getProperty('ZOOM_SMS_FROM') },
+      to_members: [{ phone_number: mobile }]
+    });
+    return '';
+  } catch (err) {
+    console.error(err);
+    return clean_(err.message, 150);
+  }
+}
+
+function zoomApi_(method, path, body) {
+  const options = { method: method, headers: { Authorization: 'Bearer ' + zoomToken_() }, muteHttpExceptions: true };
+  if (body) {
+    options.contentType = 'application/json';
+    options.payload = JSON.stringify(body);
+  }
+  const res = UrlFetchApp.fetch('https://api.zoom.us/v2' + path, options);
+  const text = res.getContentText();
+  let data = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch (err) {
+    data = { message: text };
+  }
+  if (res.getResponseCode() >= 300) {
+    throw new Error(`Zoom ${res.getResponseCode()}${data.code ? ' code ' + data.code : ''}${data.message ? ': ' + data.message : ''}`);
+  }
+  return data;
+}
+
+// A Zoom access token lasts an hour; it is kept and renewed when nearly used up
+function zoomToken_(force) {
+  const fresh = () => !force && Number(props_().getProperty('ZOOM_ACCESS_UNTIL') || 0) > Date.now();
+  if (fresh()) return props_().getProperty('ZOOM_ACCESS_TOKEN');
+  // One renewal at a time: each one replaces the token the next one needs
+  return withLock_(() => fresh() ? props_().getProperty('ZOOM_ACCESS_TOKEN')
+    : zoomTokenRequest_({ grant_type: 'refresh_token', refresh_token: props_().getProperty('ZOOM_REFRESH_TOKEN') }));
+}
+
+function zoomTokenRequest_(form) {
+  const p = props_();
+  const res = UrlFetchApp.fetch('https://zoom.us/oauth/token', {
+    method: 'post',
+    headers: { Authorization: 'Basic ' + base64_(p.getProperty('ZOOM_CLIENT_ID') + ':' + p.getProperty('ZOOM_CLIENT_SECRET')) },
+    payload: form,
+    muteHttpExceptions: true
+  });
+  let data = {};
+  try {
+    data = JSON.parse(res.getContentText() || '{}');
+  } catch (err) {
+    data = {};
+  }
+  if (res.getResponseCode() !== 200 || !data.access_token) {
+    throw new Error('Zoom sign-in failed: ' + (data.reason || data.error || 'error ' + res.getResponseCode()));
+  }
+  p.setProperties({
+    ZOOM_ACCESS_TOKEN: data.access_token,
+    ZOOM_ACCESS_UNTIL: String(Date.now() + ((data.expires_in || 3600) - 300) * 1000),
+    ZOOM_REFRESH_TOKEN: data.refresh_token,
+    ZOOM_REFRESHED: String(Date.now())
+  });
+  return data.access_token;
 }
 
 // ---------------------------------------------------------------- Helpers
@@ -305,8 +486,8 @@ function rows_(name, columns) {
 }
 
 function staff_() {
-  return rows_(STAFF_SHEET, 3)
-    .map(r => ({ reason: clean_(r[0], 80), name: clean_(r[1], 80), email: clean_(r[2], 120) }))
+  return rows_(STAFF_SHEET, 4)
+    .map(r => ({ reason: clean_(r[0], 80), name: clean_(r[1], 80), email: clean_(r[2], 120), mobile: clean_(r[3], 30) }))
     .filter(s => s.reason && s.name && s.email);
 }
 
