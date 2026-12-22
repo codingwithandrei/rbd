@@ -10,6 +10,7 @@
     <meta name="theme-color" content="#2563eb">
     <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
     <link rel="stylesheet" href="styles.css?v=20261130b">
+    <style>.btn:disabled { opacity: 0.45; cursor: not-allowed; }</style>
 </head>
 <body>
     <div class="container">
@@ -43,7 +44,12 @@
                     <p style="margin-bottom: 16px;">Leave by the designated paths and emergency exits, then go to an emergency assembly point for roll call.</p>
                     <h3>When you leave</h3>
                     <p style="margin-bottom: 16px;">Check out and return your badge to the Front Desk.</p>
-                    <button type="button" id="policyBtn" class="btn btn-primary btn-block" style="margin-top: 24px;">I have read this, continue</button>
+                    <label for="policyAgree" style="display: flex; gap: 12px; align-items: flex-start; margin-top: 24px; cursor: pointer; font-weight: 600;">
+                        <input type="checkbox" id="policyAgree" autocomplete="off" style="width: 24px; height: 24px; flex: none; margin: 0;">
+                        <span>I have read these rules and agree to follow them during my visit.</span>
+                    </label>
+                    <button type="button" id="policyBtn" class="btn btn-primary btn-block" style="margin-top: 16px;" disabled>Agree and continue</button>
+                    <p style="color: var(--gray-600); font-size: 0.9rem; margin-top: 16px;">Questions, or do not agree? Tap Call to speak with us.</p>
                 </div>
 
                 <form id="guestForm" style="display: none;">
@@ -93,6 +99,8 @@
         // The Google script that keeps the visitor log and sends the emails (sheet-scripts/guest-sign-in.gs)
         const GUEST_URL = 'https://script.google.com/macros/s/AKfycbyq_V-xLa0BWbANjHBwb8zuL9JKaPQBF42pHUe14Xbj_cWU3nDwGjuueMtnPSutYiwE/exec';
         const STORE_KEY = 'rbd-guest-visit';
+        // Saved with each check-in. Change it to the new date whenever the visitor policy above changes.
+        const POLICY_VERSION = '2026-12-22';
         const el = id => document.getElementById(id);
 
         // The side door's QR code adds ?door=side; every other link is the front door
@@ -195,12 +203,18 @@
                     ...list.reasons.map(r => new Option(r.reason, r.reason)));
                 showHosts();
                 el('guestMessage').replaceChildren();
-                show('guestPolicy');
+                el('policyAgree').checked = false;
+                el('policyBtn').disabled = true;
+                show('guestPolicy', 'callBtn');
             } catch (error) {
                 showMessage('error', 'Check-in is not available', `${error.message} You can also call us.`);
                 show('callBtn');
             }
         }
+
+        el('policyAgree').addEventListener('change', () => {
+            el('policyBtn').disabled = !el('policyAgree').checked;
+        });
 
         el('policyBtn').addEventListener('click', () => {
             show('guestForm');
@@ -216,6 +230,7 @@
                     action: 'signIn',
                     code: pendingCode,
                     door: DOOR,
+                    policy: POLICY_VERSION,
                     name: el('guestName').value,
                     company: el('guestCompany').value,
                     phone: el('guestPhone').value,

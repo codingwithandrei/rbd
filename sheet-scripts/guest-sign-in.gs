@@ -29,6 +29,7 @@
  * the person picked under Other, plus everyone on Backup. The email says which door the guest is at.
  * Each person's email has their own Accept link. The first to accept is assigned, and everyone who got
  * the email is told in the same thread.
+ * "Agreed to policy" is the check-in time and the version of the visitor policy the guest agreed to in guest.html.
  * After an hour the guest is emailed a reminder with a link to sign out or say they are still here (which
  * starts another hour). 15 minutes after an unanswered reminder they are signed out automatically
  * ("Signed out by" says Automatic, so it isn't proof that they left).
@@ -47,11 +48,11 @@ const HEADINGS = {
   [BACKUP_SHEET]: ['Email'],
   [VISITORS_SHEET]: ['Signed in', 'Name', 'Company', 'Phone', 'Reason', 'Visiting', 'Guest email', 'Emailed',
     'Reminder time', 'Last said still here', 'Signed out', 'Signed out by', 'Notes', 'Visit code',
-    'Entrance', 'Accepted by', 'Accepted', 'Accept codes', 'Texted']
+    'Entrance', 'Accepted by', 'Accepted', 'Accept codes', 'Texted', 'Agreed to policy']
 };
 const COL = { signedIn: 1, name: 2, company: 3, phone: 4, reason: 5, visiting: 6, guestEmail: 7, emailed: 8,
   reminded: 9, stillHere: 10, signedOut: 11, signedOutBy: 12, notes: 13, code: 14,
-  entrance: 15, acceptedBy: 16, accepted: 17, acceptCodes: 18, texted: 19 };
+  entrance: 15, acceptedBy: 16, accepted: 17, acceptCodes: 18, texted: 19, agreed: 20 };
 // Where Zoom sends the browser back after connecting: this script's web app link
 const ZOOM_REDIRECT = 'https://script.google.com/macros/s/AKfycbwJRQJFmUixIpn06zALmefxw7v_-mmhCxrCD7P2W1YcJdJBz6PrCFl8-Xlvjw16KuwM/exec';
 // The reason whose guests are asked who they are visiting
@@ -124,7 +125,9 @@ function signIn_(req) {
     reason: clean_(req.reason, 200),
     visiting: clean_(req.visiting, 80),
     email: clean_(req.email, 120),
-    entrance: req.door === 'side' ? 'Side shipping door' : 'Front door'
+    entrance: req.door === 'side' ? 'Side shipping door' : 'Front door',
+    // The version of the visitor policy the guest agreed to; the page doesn't show the form until they do
+    policy: /^\d{4}-\d{2}-\d{2}$/.test(String(req.policy || '')) ? req.policy : ''
   };
   if (!entry.name || !entry.company || !entry.phone || !entry.reason) throw userError_('Please fill in every box.');
   if (entry.phone.replace(/\D/g, '').length < 7) throw userError_('Check your phone number.');
@@ -147,7 +150,8 @@ function signIn_(req) {
     const row = sheet.getLastRow() + 1;
     sheet.getRange(row, 1, 1, HEADINGS[VISITORS_SHEET].length).setValues([[now, asText_(entry.name), asText_(entry.company),
       asText_(entry.phone), asText_(entry.reason), asText_(entry.visiting), asText_(entry.email), '', '', '', '', '', '', asText_(req.code),
-      entry.entrance, '', '', asText_(to.map(address => `${newCode_()} ${address}`).join(', ')), '']]);
+      entry.entrance, '', '', asText_(to.map(address => `${newCode_()} ${address}`).join(', ')), '',
+      entry.policy ? asText_(`${time_(now, true)} (policy ${entry.policy})`) : '']]);
     SpreadsheetApp.flush();
     return findVisit_(req.code);
   });
@@ -571,8 +575,8 @@ function withLock_(fn) {
   }
 }
 
-function time_(date) {
-  return Utilities.formatDate(date, SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), 'MMM d, h:mm a');
+function time_(date, withYear) {
+  return Utilities.formatDate(date, SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), withYear ? 'MMM d, yyyy, h:mm a' : 'MMM d, h:mm a');
 }
 
 // Stored as plain text, so a typed "=..." can't run as a formula and a code of digits stays text
