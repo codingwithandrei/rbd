@@ -54,7 +54,7 @@ const COL = { signedIn: 1, name: 2, company: 3, phone: 4, reason: 5, visiting: 6
   reminded: 9, stillHere: 10, signedOut: 11, signedOutBy: 12, notes: 13, code: 14,
   entrance: 15, acceptedBy: 16, accepted: 17, acceptCodes: 18, texted: 19, agreed: 20 };
 // Where Zoom sends the browser back after connecting: this script's web app link
-const ZOOM_REDIRECT = 'https://script.google.com/macros/s/AKfycbwJRQJFmUixIpn06zALmefxw7v_-mmhCxrCD7P2W1YcJdJBz6PrCFl8-Xlvjw16KuwM/exec';
+const ZOOM_REDIRECT = 'https://script.google.com/macros/s/AKfycbyq_V-xLa0BWbANjHBwb8zuL9JKaPQBF42pHUe14Xbj_cWU3nDwGjuueMtnPSutYiwE/exec';
 // The reason whose guests are asked who they are visiting
 const OTHER = 'Other';
 const NOT_SURE = 'Not sure / not listed';
